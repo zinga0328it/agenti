@@ -648,3 +648,41 @@ fn sqlite_full_denies_admission() {
         .unwrap();
     assert_eq!(count, 0);
 }
+
+#[test]
+fn authorization_error_rolls_back() {
+    let (_dir, mut broker, identity, key) = setup();
+    let issued = login(&mut broker, &identity, &key, START);
+    let time = issued.expires_at - ROTATE_BEFORE;
+    let nonce = [99; 32];
+
+    broker
+        .db
+        .execute_batch(
+            "CREATE TRIGGER fail_authorization
+         BEFORE INSERT ON audit
+         WHEN NEW.event='request_authorized'
+         BEGIN SELECT RAISE(ABORT, 'test failure'); END;",
+        )
+        .unwrap();
+
+    assert!(matches!(
+        request(&mut broker, &issued.credential, &key, nonce, b"test", time),
+        Err(Error::Database(_))
+    ));
+
+    let count: i64 = broker
+        .db
+        .query_row("SELECT count(*) FROM credentials", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+
+    broker
+        .db
+        .execute_batch("DROP TRIGGER fail_authorization")
+        .unwrap();
+
+    let result = request(&mut broker, &issued.credential, &key, nonce, b"test", time).unwrap();
+
+    assert!(result.replacement.is_some());
+}

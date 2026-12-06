@@ -504,11 +504,11 @@ impl Broker {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let result = authorize_tx(&tx, credential, nonce, request, signature, time);
-        if matches!(&result, Err(Error::Rejected)) {
+        if result.is_ok() || matches!(&result, Err(Error::Rejected)) {
             tx.commit()?;
-            return result;
+        } else {
+            tx.rollback()?;
         }
-        tx.commit()?;
         result
     }
 
