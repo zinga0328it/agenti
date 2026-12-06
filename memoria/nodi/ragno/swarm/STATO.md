@@ -22,3 +22,11 @@
 - Prossimo passo: revisione del codice,
   pubblicazione e collegamento a ZINGA.
 - Inventario verificato: 15 nomi su 15 corrispondenti.
+
+## Collaudo reale 06/12/2026
+- Autenticazione ZINGA riuscita.
+- Incarico simulato verificato.
+- Test reale superato in 3.33 secondi.
+- Anti-flood ZINGA attivo.
+- Nessun agente realmente avviato.
+- Revoca client ancora da implementare.
