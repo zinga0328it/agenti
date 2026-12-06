@@ -460,6 +460,7 @@ mod tests {
             .collect();
         assert_eq!(names.len(), 16);
         assert!(names.contains(&"swarm_dispatch_ragno_simulation"));
+        assert!(!names.contains(&"swarm_bind_agent_to_node"));
         assert!(!names.iter().any(|name| {
             ["shell", "execute", "command", "write_file", "delete"]
                 .iter()
@@ -533,6 +534,10 @@ mod tests {
             .register_agent(&project.id, "apache2")
             .await
             .unwrap();
+        registry
+            .bind_agent_to_node(&agent.id, &ragno_node.id)
+            .await
+            .unwrap();
         let jobs = Dispatcher::new(db.clone());
         let job = jobs.create_job(agent.id.clone()).await.unwrap();
         jobs.assign_job(&job.id, &agent.id).await.unwrap();
@@ -546,6 +551,7 @@ mod tests {
         .unwrap();
         response.push(b'\n');
         let config = RagnoConfig {
+            node_id: ragno_node.id.clone(),
             host: "200::1".parse::<Ipv6Addr>().unwrap(),
             port: 22,
             user: "ale".to_string(),

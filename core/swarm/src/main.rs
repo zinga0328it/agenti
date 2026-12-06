@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use swarm::broker::Message;
 use swarm::{
     Audit, Broker, Database, Dispatcher, IdentityProvider, LockManager, NodeRole, RagnoConfig,
@@ -23,8 +23,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return swarm::mcp::serve_stdio_with_ragno(db, ragno).await;
     }
 
+    if args.first().is_some_and(|arg| arg == "bind-agent") {
+        let (db_path, agent_id, node_id) =
+            parse_binding_args(&args[1..]).map_err(|error| error.to_string())?;
+        let db = Database::new(&db_path).await?;
+        db.init_schema().await?;
+        Registry::new(db)
+            .bind_agent_to_node(&agent_id, &node_id)
+            .await?;
+        println!("Bound agent {agent_id} to node {node_id}.");
+        return Ok(());
+    }
+
     if !args.is_empty() {
-        return Err("usage: swarm [mcp [--db PATH]]".into());
+        return Err(
+            "usage: swarm [mcp [--db PATH] | bind-agent --agent-id ID --node-id ID [--db PATH]]"
+                .into(),
+        );
     }
 
     println!("=== ALE Swarm Switchboard - Simulazione ===\n");
@@ -194,6 +209,39 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn parse_binding_args(args: &[String]) -> Result<(PathBuf, String, String), &'static str> {
+    let mut db_path = std::env::var_os("SWARM_DB_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("./swarm.db"));
+    let mut db_was_set = false;
+    let mut agent_id = None;
+    let mut node_id = None;
+    let mut index = 0;
+
+    while index < args.len() {
+        let value = args
+            .get(index + 1)
+            .ok_or("Every option requires a value.")?;
+        match args[index].as_str() {
+            "--db" if !db_was_set => {
+                db_path = PathBuf::from(value);
+                db_was_set = true;
+            }
+            "--agent-id" if agent_id.is_none() => agent_id = Some(value.clone()),
+            "--node-id" if node_id.is_none() => node_id = Some(value.clone()),
+            _ => return Err("Expected --agent-id, --node-id, and optional --db exactly once."),
+        }
+        index += 2;
+    }
+
+    let agent_id = agent_id.ok_or("Both --agent-id and --node-id are required.")?;
+    let node_id = node_id.ok_or("Both --agent-id and --node-id are required.")?;
+    if agent_id.trim().is_empty() || node_id.trim().is_empty() {
+        return Err("Agent and node IDs must not be empty.");
+    }
+    Ok((db_path, agent_id, node_id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,6 +258,21 @@ mod tests {
             .is_err());
 
         Ok(())
+    }
+
+    #[test]
+    fn binding_cli_requires_both_ids_and_rejects_duplicate_options() {
+        assert!(parse_binding_args(&[]).is_err());
+        assert!(parse_binding_args(&["--agent-id".to_string(), "agent-1".to_string(),]).is_err());
+        assert!(parse_binding_args(&[
+            "--agent-id".to_string(),
+            "agent-1".to_string(),
+            "--agent-id".to_string(),
+            "agent-2".to_string(),
+            "--node-id".to_string(),
+            "node-1".to_string(),
+        ])
+        .is_err());
     }
 
     #[tokio::test]

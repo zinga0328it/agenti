@@ -87,6 +87,9 @@ fn stdio_server_supports_mcp_and_swarm_job_lifecycle() {
     let listed = request(&mut stdin, &mut stdout, 2, "tools/list", json!({}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 16);
+    assert!(!tools
+        .iter()
+        .any(|tool| tool["name"] == "swarm_bind_agent_to_node"));
 
     let nodes = call_tool(&mut stdin, &mut stdout, 3, "swarm_list_nodes", json!({}));
     assert!(nodes["items"].is_array());
@@ -128,6 +131,27 @@ fn stdio_server_supports_mcp_and_swarm_job_lifecycle() {
         "swarm_register_agent",
         json!({ "project_id": project["id"], "role": "backend" }),
     );
+    let binding = Command::new(env!("CARGO_BIN_EXE_swarm"))
+        .args([
+            "bind-agent",
+            "--agent-id",
+            agent["id"].as_str().unwrap(),
+            "--node-id",
+            target_node["id"].as_str().unwrap(),
+            "--db",
+            database.to_str().unwrap(),
+        ])
+        .status()
+        .unwrap();
+    assert!(binding.success());
+    let listed_agents = call_tool(
+        &mut stdin,
+        &mut stdout,
+        20,
+        "swarm_list_agents",
+        json!({ "project_id": project["id"] }),
+    );
+    assert_eq!(listed_agents["items"][0]["node_id"], target_node["id"]);
     let jobs = call_tool(
         &mut stdin,
         &mut stdout,

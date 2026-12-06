@@ -4,6 +4,24 @@ Core Rust per il registro dei nodi, i progetti, gli agenti, i job, i
 messaggi, i lock, le credenziali e l'audit. SQLite e il solo storage; il
 server MCP di Lia usa il trasporto standard stdio e non apre porte di rete.
 
+## Associazione agente-nodo
+
+Le associazioni sono persistite in `agent_node_bindings`, con chiavi esterne
+verso agenti e nodi e un solo nodo associabile a ciascun agente. La creazione
+dello schema aggiunge la tabella senza modificare i record esistenti; non viene
+creata alcuna associazione automatica.
+
+L'operatore locale associa esplicitamente un agente già registrato a un nodo:
+
+```bash
+cargo run -- bind-agent --agent-id agent-ID --node-id RAGNO-ID --db ./swarm.db
+```
+
+Il comando rifiuta associazioni duplicate e registra il binding e l'evento
+`AGENT_NODE_BOUND` nella stessa transazione. Le associazioni non sono
+modificabili tramite MCP; `swarm_list_agents` mostra `node_id` (null se non
+associato).
+
 ## Server MCP di Lia
 
 Avvio diretto per test o configurazione in un host MCP:
@@ -28,7 +46,9 @@ filesystem, credenziali, operazioni di sistema, endpoint HTTP o deploy.
 Il solo tool con effetto remoto e `swarm_dispatch_ragno_simulation`, che
 accetta `job_id` e `description`. Il dispatcher ricava l'agente dal job e
 accetta soltanto ruoli nel catalogo statico del worker RAGNO; la destinazione
-deve essere l'unico nodo `RAGNO` registrato. Riserva atomicamente il job
+deve essere il nodo RAGNO specificato da `node_id` nella configurazione locale
+e coincidere con l'associazione persistente dell'agente. Agenti non associati
+o associati a un nodo diverso vengono rifiutati. Riserva atomicamente il job
 assegnato e l'ID in SQLite prima del trasporto: duplicati e risultati incerti
 non vengono ritentati. Un esito positivo richiede ID corrispondente,
 `status=simulated` e `revocation=revoked`; ID/status/revoca e audit vengono
@@ -37,7 +57,7 @@ invio.
 
 Il dispatch e disabilitato per default.
 SWARM_RAGNO_CONFIG indica un JSON locale con enabled,
-host, port, user, identity_file e known_hosts.
+node_id, host, port, user, identity_file e known_hosts.
 SSH invoca soltanto ragno-swarm-worker senza argomenti.
 RAGNO gestisce autonomamente il collegamento a ZINGA.
 

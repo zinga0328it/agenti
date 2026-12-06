@@ -66,6 +66,7 @@ impl From<sqlx::Error> for DispatchError {
 /// Local SSH and worker settings. No key material is loaded by this type.
 #[derive(Clone, Debug)]
 pub struct RagnoConfig {
+    pub node_id: String,
     pub host: Ipv6Addr,
     pub port: u16,
     pub user: String,
@@ -77,6 +78,7 @@ pub struct RagnoConfig {
 #[serde(deny_unknown_fields)]
 struct LocalConfig {
     enabled: bool,
+    node_id: Option<String>,
     host: Option<String>,
     port: Option<u16>,
     user: Option<String>,
@@ -99,6 +101,7 @@ impl RagnoConfig {
         }
 
         let config = Self {
+            node_id: required(local.node_id)?,
             host: parse_host(local.host)?,
             port: required(local.port)?,
             user: required(local.user)?,
@@ -110,7 +113,8 @@ impl RagnoConfig {
     }
 
     fn validate(&self) -> Result<(), DispatchError> {
-        if !is_yggdrasil_address(self.host)
+        if !valid_node_id(&self.node_id)
+            || !is_yggdrasil_address(self.host)
             || self.port == 0
             || !valid_user(&self.user)
             || !valid_path(&self.identity_file)
@@ -120,6 +124,14 @@ impl RagnoConfig {
         }
         Ok(())
     }
+}
+
+fn valid_node_id(node_id: &str) -> bool {
+    !node_id.is_empty()
+        && node_id.len() <= 128
+        && node_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 fn required<T>(value: Option<T>) -> Result<T, DispatchError> {
@@ -333,7 +345,8 @@ impl RagnoDispatcher {
         job_id: &str,
         description: &str,
     ) -> Result<DispatchResult, DispatchError> {
-        if self.config.is_none() || self.transport.is_none() {
+        let config = self.config.as_ref().ok_or(DispatchError::Disabled)?;
+        if self.transport.is_none() {
             return Err(DispatchError::Disabled);
         }
         if !valid_job_id(job_id) || description.trim().is_empty() || description.len() > 4096 {
@@ -341,17 +354,24 @@ impl RagnoDispatcher {
         }
         let max_agent = "x".repeat(64);
         serialize_assignment(job_id, &max_agent, description)?;
+        self.validate_binding(job_id, &config.node_id).await?;
 
         if let Some(result) = self.existing_dispatch(job_id).await? {
+            if result.destination_node_id != config.node_id {
+                return Err(DispatchError::NotAssignedToRagno);
+            }
             return self.duplicate_result(result).await;
         }
 
-        let (agent_id, agent_role, node_id) = match self.reserve(job_id).await {
+        let (agent_id, agent_role, node_id) = match self.reserve(job_id, &config.node_id).await {
             Ok(reservation) => reservation,
             Err(DispatchError::Duplicate) => {
                 let Some(result) = self.existing_dispatch(job_id).await? else {
                     return Err(DispatchError::Duplicate);
                 };
+                if result.destination_node_id != config.node_id {
+                    return Err(DispatchError::NotAssignedToRagno);
+                }
                 return self.duplicate_result(result).await;
             }
             Err(error) => return Err(error),
@@ -414,6 +434,37 @@ impl RagnoDispatcher {
         .map_err(Into::into)
     }
 
+    async fn validate_binding(
+        &self,
+        job_id: &str,
+        configured_node_id: &str,
+    ) -> Result<(), DispatchError> {
+        let binding: Option<(String,)> = sqlx::query_as(
+            "SELECT agent_node_bindings.node_id
+             FROM jobs
+             JOIN agents ON agents.id = jobs.agent_id
+             JOIN agent_node_bindings ON agent_node_bindings.agent_id = agents.id
+             JOIN nodes ON nodes.id = agent_node_bindings.node_id
+             WHERE jobs.id = ? AND nodes.id = ? AND nodes.role = 'RAGNO'
+               AND agents.role IN (
+                 'apache2', 'backend-project', 'bash', 'fail2ban', 'falco',
+                 'html-frontend', 'nftables', 'nftables-cli',
+                 'orchestratore-etc', 'orchestratore-home',
+                 'orchestratore-var', 'servicess-orchestrator',
+                 'static-deploy', 'tor', 'yggdrasil'
+               )",
+        )
+        .bind(job_id)
+        .bind(configured_node_id)
+        .fetch_optional(self.db.pool())
+        .await?;
+
+        if binding.is_none() {
+            return Err(DispatchError::NotAssignedToRagno);
+        }
+        Ok(())
+    }
+
     async fn duplicate_result(
         &self,
         result: DispatchResult,
@@ -433,17 +484,24 @@ impl RagnoDispatcher {
         Ok(result.into_duplicate())
     }
 
-    async fn reserve(&self, job_id: &str) -> Result<(String, String, String), DispatchError> {
+    async fn reserve(
+        &self,
+        job_id: &str,
+        configured_node_id: &str,
+    ) -> Result<(String, String, String), DispatchError> {
         let mut tx = self.db.pool().begin().await?;
         let now = Utc::now().to_rfc3339();
         let result = sqlx::query(
             "UPDATE jobs
              SET state = 'running', updated_at = ?
              WHERE id = ? AND state = 'assigned'
-               AND (SELECT COUNT(*) FROM nodes WHERE role = 'RAGNO') = 1
                AND EXISTS (
                    SELECT 1 FROM agents
+                   JOIN agent_node_bindings ON agent_node_bindings.agent_id = agents.id
+                   JOIN nodes ON nodes.id = agent_node_bindings.node_id
                    WHERE agents.id = jobs.agent_id
+                     AND nodes.id = ?
+                     AND nodes.role = 'RAGNO'
                      AND agents.role IN (
                        'apache2', 'backend-project', 'bash', 'fail2ban', 'falco',
                        'html-frontend', 'nftables', 'nftables-cli',
@@ -455,6 +513,7 @@ impl RagnoDispatcher {
         )
         .bind(&now)
         .bind(job_id)
+        .bind(configured_node_id)
         .execute(&mut *tx)
         .await?;
 
@@ -467,10 +526,11 @@ impl RagnoDispatcher {
         }
 
         let (agent_id, agent_role, node_id): (String, String, String) = sqlx::query_as(
-            "SELECT jobs.agent_id, agents.role,
-                    (SELECT id FROM nodes WHERE role = 'RAGNO')
+            "SELECT jobs.agent_id, agents.role, agent_node_bindings.node_id
              FROM jobs
              JOIN agents ON agents.id = jobs.agent_id
+             JOIN agent_node_bindings ON agent_node_bindings.agent_id = agents.id
+             JOIN nodes ON nodes.id = agent_node_bindings.node_id
              WHERE jobs.id = ?",
         )
         .bind(job_id)
@@ -778,8 +838,9 @@ mod tests {
         }
     }
 
-    fn config() -> RagnoConfig {
+    fn config(node_id: &str) -> RagnoConfig {
         RagnoConfig {
+            node_id: node_id.to_string(),
             host: "200::1".parse::<Ipv6Addr>().unwrap(),
             port: 22,
             user: "ale".to_string(),
@@ -798,6 +859,10 @@ mod tests {
             .register_agent(&project.id, agent_role)
             .await
             .unwrap();
+        registry
+            .bind_agent_to_node(&agent.id, &ragno.id)
+            .await
+            .unwrap();
         let dispatcher = Dispatcher::new(db.clone());
         let job = dispatcher.create_job(agent.id.clone()).await.unwrap();
         dispatcher.assign_job(&job.id, &agent.id).await.unwrap();
@@ -810,7 +875,8 @@ mod tests {
         let transport = MockTransport::response(
             json!({"id":job_id,"status":"simulated","error":null,"revocation":"revoked"}),
         );
-        let dispatcher = RagnoDispatcher::enabled(db.clone(), config(), transport.clone()).unwrap();
+        let dispatcher =
+            RagnoDispatcher::enabled(db.clone(), config(&ragno_id), transport.clone()).unwrap();
 
         let result = dispatcher
             .dispatch(&job_id, "Analisi simulata")
@@ -833,7 +899,7 @@ mod tests {
             })
         );
 
-        let repeated = RagnoDispatcher::enabled(db.clone(), config(), transport.clone())
+        let repeated = RagnoDispatcher::enabled(db.clone(), config(&ragno_id), transport.clone())
             .unwrap()
             .dispatch(&job_id, "Analisi simulata")
             .await
@@ -864,14 +930,20 @@ mod tests {
         let transport = MockTransport::response(
             json!({"id":"persisted-job","status":"simulated","error":null,"revocation":"revoked"}),
         );
+        let ragno_id: String;
         {
             let db = Database::new(&path).await.unwrap();
             db.init_schema().await.unwrap();
             let registry = Registry::new(db.clone());
-            registry.register_node(NodeRole::Ragno).await.unwrap();
+            let ragno = registry.register_node(NodeRole::Ragno).await.unwrap();
+            ragno_id = ragno.id.clone();
             let project = registry.create_project("test").await.unwrap();
             let agent = registry
                 .register_agent(&project.id, "apache2")
+                .await
+                .unwrap();
+            registry
+                .bind_agent_to_node(&agent.id, &ragno.id)
                 .await
                 .unwrap();
             let jobs = Dispatcher::new(db.clone());
@@ -883,7 +955,7 @@ mod tests {
                 .unwrap();
             jobs.assign_job("persisted-job", &agent.id).await.unwrap();
             let dispatcher =
-                RagnoDispatcher::enabled(db.clone(), config(), transport.clone()).unwrap();
+                RagnoDispatcher::enabled(db.clone(), config(&ragno.id), transport.clone()).unwrap();
             dispatcher
                 .dispatch("persisted-job", "Persisted deduplication")
                 .await
@@ -893,7 +965,7 @@ mod tests {
         {
             let db = Database::new(&path).await.unwrap();
             db.init_schema().await.unwrap();
-            let result = RagnoDispatcher::enabled(db, config(), transport.clone())
+            let result = RagnoDispatcher::enabled(db, config(&ragno_id), transport.clone())
                 .unwrap()
                 .dispatch("persisted-job", "Persisted deduplication")
                 .await;
@@ -905,9 +977,10 @@ mod tests {
 
     #[tokio::test]
     async fn uncertain_transport_outcome_is_persisted_and_never_retried() {
-        let (db, job_id, _, _) = assigned_job("apache2").await;
+        let (db, job_id, _, ragno_id) = assigned_job("apache2").await;
         let transport = MockTransport::unavailable();
-        let dispatcher = RagnoDispatcher::enabled(db.clone(), config(), transport.clone()).unwrap();
+        let dispatcher =
+            RagnoDispatcher::enabled(db.clone(), config(&ragno_id), transport.clone()).unwrap();
 
         let result = dispatcher
             .dispatch(&job_id, "Analisi simulata")
@@ -916,7 +989,7 @@ mod tests {
         assert_eq!(result.status, "unknown");
         assert_eq!(result.error.as_deref(), Some("transport_uncertain"));
 
-        let repeated = RagnoDispatcher::enabled(db.clone(), config(), transport.clone())
+        let repeated = RagnoDispatcher::enabled(db.clone(), config(&ragno_id), transport.clone())
             .unwrap()
             .dispatch(&job_id, "Analisi simulata")
             .await
@@ -939,11 +1012,12 @@ mod tests {
 
     #[tokio::test]
     async fn mismatched_worker_id_never_completes_the_job() {
-        let (db, job_id, _, _) = assigned_job("apache2").await;
+        let (db, job_id, _, ragno_id) = assigned_job("apache2").await;
         let transport = MockTransport::response(
             json!({"id":"other-job","status":"simulated","error":null,"revocation":"revoked"}),
         );
-        let dispatcher = RagnoDispatcher::enabled(db.clone(), config(), transport).unwrap();
+        let dispatcher =
+            RagnoDispatcher::enabled(db.clone(), config(&ragno_id), transport).unwrap();
 
         let result = dispatcher
             .dispatch(&job_id, "Analisi simulata")
@@ -961,11 +1035,12 @@ mod tests {
 
     #[tokio::test]
     async fn unconfirmed_revocation_is_an_uncertain_result() {
-        let (db, job_id, _, _) = assigned_job("apache2").await;
+        let (db, job_id, _, ragno_id) = assigned_job("apache2").await;
         let transport = MockTransport::response(
             json!({"id":job_id,"status":"simulated","error":null,"revocation":"unknown"}),
         );
-        let dispatcher = RagnoDispatcher::enabled(db.clone(), config(), transport).unwrap();
+        let dispatcher =
+            RagnoDispatcher::enabled(db.clone(), config(&ragno_id), transport).unwrap();
 
         let result = dispatcher
             .dispatch(&job_id, "Analisi simulata")
@@ -983,11 +1058,12 @@ mod tests {
 
     #[tokio::test]
     async fn only_catalogued_ragno_agents_can_be_reserved() {
-        let (db, job_id, _, _) = assigned_job("backend").await;
+        let (db, job_id, _, ragno_id) = assigned_job("backend").await;
         let transport = MockTransport::response(
             json!({"id":job_id,"status":"simulated","error":null,"revocation":"revoked"}),
         );
-        let dispatcher = RagnoDispatcher::enabled(db.clone(), config(), transport.clone()).unwrap();
+        let dispatcher =
+            RagnoDispatcher::enabled(db.clone(), config(&ragno_id), transport.clone()).unwrap();
 
         assert!(matches!(
             dispatcher.dispatch(&job_id, "Analisi simulata").await,
@@ -1004,7 +1080,7 @@ mod tests {
 
     #[tokio::test]
     async fn disabled_by_default_and_concurrent_calls_acquire_only_once() {
-        let (db, job_id, _, _) = assigned_job("apache2").await;
+        let (db, job_id, _, ragno_id) = assigned_job("apache2").await;
         let disabled = RagnoDispatcher::disabled(db.clone());
         assert!(matches!(
             disabled.dispatch(&job_id, "Analisi simulata").await,
@@ -1015,7 +1091,8 @@ mod tests {
             json!({"id":job_id,"status":"simulated","error":null,"revocation":"revoked"}),
         );
         Arc::get_mut(&mut transport).unwrap().delay = true;
-        let dispatcher = RagnoDispatcher::enabled(db, config(), transport.clone()).unwrap();
+        let dispatcher =
+            RagnoDispatcher::enabled(db, config(&ragno_id), transport.clone()).unwrap();
         let (first, second) = tokio::join!(
             dispatcher.dispatch(&job_id, "Analisi simulata"),
             dispatcher.dispatch(&job_id, "Analisi simulata")
@@ -1033,19 +1110,51 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ambiguous_multiple_ragno_destinations_are_rejected() {
+    async fn configured_node_must_match_the_agents_binding() {
         let (db, job_id, _, _) = assigned_job("apache2").await;
-        Registry::new(db.clone())
+        let wrong_node = Registry::new(db.clone())
             .register_node(NodeRole::Ragno)
             .await
             .unwrap();
         let transport = MockTransport::unavailable();
-        let dispatcher = RagnoDispatcher::enabled(db, config(), transport.clone()).unwrap();
+        let dispatcher =
+            RagnoDispatcher::enabled(db, config(&wrong_node.id), transport.clone()).unwrap();
 
         assert!(matches!(
             dispatcher.dispatch(&job_id, "Analisi simulata").await,
             Err(DispatchError::NotAssignedToRagno)
         ));
         assert_eq!(transport.calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn unbound_agents_cannot_be_dispatched() {
+        let db = Database::in_memory().await.unwrap();
+        db.init_schema().await.unwrap();
+        let registry = Registry::new(db.clone());
+        let ragno = registry.register_node(NodeRole::Ragno).await.unwrap();
+        let project = registry.create_project("test").await.unwrap();
+        let agent = registry
+            .register_agent(&project.id, "apache2")
+            .await
+            .unwrap();
+        let jobs = Dispatcher::new(db.clone());
+        let job = jobs.create_job(agent.id.clone()).await.unwrap();
+        jobs.assign_job(&job.id, &agent.id).await.unwrap();
+        let transport = MockTransport::unavailable();
+        let dispatcher =
+            RagnoDispatcher::enabled(db.clone(), config(&ragno.id), transport.clone()).unwrap();
+
+        assert!(matches!(
+            dispatcher.dispatch(&job.id, "Analisi simulata").await,
+            Err(DispatchError::NotAssignedToRagno)
+        ));
+        assert_eq!(transport.calls.load(Ordering::SeqCst), 0);
+        let state: (String,) = sqlx::query_as("SELECT state FROM jobs WHERE id = ?")
+            .bind(&job.id)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(state.0, "assigned");
     }
 }

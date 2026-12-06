@@ -77,6 +77,18 @@ impl Database {
         .await?;
 
         sqlx::query(
+            "CREATE TABLE IF NOT EXISTS agent_node_bindings (
+                agent_id TEXT PRIMARY KEY NOT NULL,
+                node_id TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(agent_id) REFERENCES agents(id),
+                FOREIGN KEY(node_id) REFERENCES nodes(id)
+            )",
+        )
+        .execute(&self.pool)
+        .await?;
+
+        sqlx::query(
             "CREATE TABLE IF NOT EXISTS messages (
                 id TEXT PRIMARY KEY,
                 from_node_id TEXT NOT NULL,
@@ -166,5 +178,84 @@ impl Database {
         .await?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Database;
+
+    #[tokio::test]
+    async fn additive_schema_migration_preserves_existing_records() {
+        let db = Database::in_memory().await.unwrap();
+        sqlx::query(
+            "CREATE TABLE nodes (
+                id TEXT PRIMARY KEY,
+                role TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE TABLE projects (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE TABLE agents (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                role TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(project_id) REFERENCES projects(id)
+            )",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO nodes VALUES ('node-1', 'RAGNO', '2026-01-01')")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO projects VALUES ('project-1', 'legacy', '2026-01-01')")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO agents VALUES ('agent-1', 'project-1', 'apache2', '2026-01-01')")
+            .execute(db.pool())
+            .await
+            .unwrap();
+
+        db.init_schema().await.unwrap();
+        db.init_schema().await.unwrap();
+
+        let preserved: (String, String, String) =
+            sqlx::query_as("SELECT id, project_id, role FROM agents WHERE id = 'agent-1'")
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(
+            preserved,
+            (
+                "agent-1".to_string(),
+                "project-1".to_string(),
+                "apache2".to_string()
+            )
+        );
+        let table_count: (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM sqlite_master
+             WHERE type = 'table' AND name = 'agent_node_bindings'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(table_count.0, 1);
     }
 }
