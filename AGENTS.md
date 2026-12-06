@@ -45,6 +45,22 @@ docs/<nome>
 `<nome>` descrive brevemente la modifica (es. `feat/ollama-guard-gpu-thresholds`,
 `fix/apache-vhost-redirect`, `docs/nftables-runbook`).
 
+## 2.1. Registro unico degli sciami e rami per nodo/agente (decisione 2026-12-06)
+
+Il repository `agenti` e' il riferimento GitHub unico per architettura, regole, memoria tecnica e rapporti degli sciami. Finche' il centralino MCP e la comunicazione applicativa tra gli agenti su Yggdrasil non sono collaudati, ogni agente deve documentare il proprio lavoro in questo repository, senza presumere che altri agenti abbiano ricevuto messaggi.
+
+**Convenzione per i nuovi rami degli agenti:** `pc_<nodo>_<agente>` (minuscolo, identificatori stabili). Esempi: `pc_ale_apache`, `pc_ragno_apache`, `pc_aaa_database`, `pc_alex_frontend`, `pc_zinga_identity`, `pc_ale_swarm`. Gli esempi non attestano che questi agenti o rami esistano gia'. Un agente scrive soltanto sul ramo del proprio nodo e ruolo e nella propria area di competenza; non condivide una working tree con un altro agente. I rami storici per funzionalita' restano intatti; non rinominare, cancellare o integrare automaticamente lavori gia' aperti. Il coordinatore risolve sovrapposizioni e assegna eventuali integrazioni dopo revisione.
+
+Nel ramo di ciascun agente, usare la propria cartella `memoria/nodi/<nodo>/<agente>/`:
+- `ARCHITETTURA.md`: responsabilita', componenti, dipendenze, interfacce e confini di competenza.
+- `STATO.md`: lavoro svolto, riferimenti ai commit, test realmente eseguiti ed esito, blocchi, prossima azione e dipendenze da altri agenti.
+- Aggiornare la documentazione all'inizio e al termine di ogni incarico, anche quando il lavoro fallisce o rimane incompleto; pubblicare il rapporto sanitizzato sul ramo assegnato dopo verifica. Non dichiarare test o pubblicazioni non eseguiti.
+- Prima di iniziare, leggere la governance corrente e l'ultimo stato del proprio ramo. Prima di intervenire su una risorsa condivisa, ottenere l'assegnazione esclusiva dal coordinatore; fino al locking operativo, coordinamento esplicito da parte dell'operatore. I rami Git non sostituiscono i lock sui servizi live.
+
+ALE e' il coordinatore generale; gli orchestratori locali distribuiscono micro-compiti agli specialisti del rispettivo nodo. Il futuro centralino usa messaggi identificati, ACK, stati, deduplicazione, lock e audit. Il gestore delle identita' resta separato; le credenziali applicative hanno durata progettuale di 12 ore. Questi sono requisiti, non attestazioni di implementazione. GitHub conserva checkpoint asincroni: non e' una coda affidabile di comandi live e non conferisce autorizzazioni operative.
+
+**Confini:** il repository pubblico contiene solo codice e documentazione autorizzati e sanitizzati. Niente credenziali, indirizzi di rete riservati, dati cliente, configurazioni live, dump o log grezzi. I repository dei singoli prodotti restano separati: riportarne solo riferimenti autorizzati e stato sintetico nel registro degli sciami. Non trasferire codice o dati privati nel repository pubblico. Nessun push di codice non revisionato, nessun merge automatico, nessun deploy o cambio di permessi implicito.
+
 ## 3. Struttura logica del repository
 
 ```
