@@ -35,7 +35,7 @@ Il processo usa stdin/stdout come canale MCP; `stdout` contiene solo messaggi
 JSON-RPC. Se `--db` e omesso usa `SWARM_DB_PATH`, oppure `./swarm.db`.
 L'host MCP deve avviare questo comando come server stdio per Lia.
 
-Espone 16 tool a schema chiuso per registrare/elencare nodi e agenti,
+Espone 19 tool a schema chiuso per registrare/elencare nodi e agenti,
 creare/elencare progetti, creare e far avanzare job, e accodare/ricevere/
 confermare messaggi tra nodi registrati. I ruoli dei nodi e i tipi messaggio
 sono allowlist; le transizioni dei job sono verificate dal core Rust.
@@ -60,6 +60,44 @@ SWARM_RAGNO_CONFIG indica un JSON locale con enabled,
 node_id, host, port, user, identity_file e known_hosts.
 SSH invoca soltanto ragno-swarm-worker senza argomenti.
 RAGNO gestisce autonomamente il collegamento a ZINGA.
+
+## Proposte e decisioni locali
+
+`swarm_submit_proposal` registra una proposta come dati, con `content`:
+`agent_id`, `project_id`, `involved_agents`, `objective`, `motivation`,
+`risks`, `paths` e `actions`. Gli agenti devono essere registrati nello
+stesso progetto. Le identita dichiarate via MCP **non sono autenticate**.
+`swarm_list_proposals` e `swarm_get_proposal` restituiscono l'ultima
+revisione, ID e impronta SHA256. Per una revisione inviare un nuovo
+`content` e `previous` con `id`, `revision` e `fingerprint` correnti;
+solo una proposta pending o con revisione richiesta puo essere rivista.
+Le versioni precedenti rimangono nel database.
+
+Le decisioni non sono esposte via MCP. La CLI separata accetta soltanto
+una decisione per la versione corrente, esattamente identificata da ID,
+revisione e impronta. Approvazione e rifiuto non eseguono alcuna azione.
+L'operatore deve esaminare la proposta e usare, ad esempio:
+
+```text
+swarm-proposals approve --db PATH --id ID --revision N --fingerprint SHA256 --operator LABEL --reason TEXT --expires 2027-01-01T00:00:00Z
+swarm-proposals reject --db PATH --id ID --revision N --fingerprint SHA256 --operator LABEL --reason TEXT
+swarm-proposals request-revision --db PATH --id ID --revision N --fingerprint SHA256 --operator LABEL --reason TEXT
+```
+
+Le decisioni e il relativo audit sono salvati atomicamente in
+`proposal_decisions`; il termine e obbligatorio per l'approvazione. Dopo
+la scadenza, le letture riportano `expired` senza modificare lo storico.
+Decisioni ripetute, scadute o riferite a una versione diversa sono rifiutate.
+La migrazione delle tabelle e additiva e non altera i record precedenti.
+
+**Confine di fiducia:** questa CLI non autentica un operatore umano;
+`--operator` e soltanto un'etichetta dichiarata. SQLite non separa i permessi
+di scrittura per tabella: chi puo scrivere direttamente il database puo
+anche falsificare le decisioni o eseguire la CLI. Impedire autoapprovazioni
+fuori dall'API MCP richiede un confine OS/servizio autenticato separato,
+non ancora implementato. Non trattare questi record come autorizzazioni
+operative, ne esporre filesystem o CLI agli agenti. Non inserire segreti o
+dati riservati nelle proposte. Nessun dispatcher usa queste decisioni.
 
 ## Correzioni al core
 

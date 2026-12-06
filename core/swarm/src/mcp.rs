@@ -142,6 +142,37 @@ fn tool_definitions() -> Vec<Value> {
             "project_id": { "type": "string", "minLength": 1 },
             "role": { "type": "string", "minLength": 1, "maxLength": MAX_AGENT_ROLE_LENGTH }
         }), &["project_id", "role"]),
+        tool("swarm_submit_proposal", "Submit a proposal", "Submit data for local operator review. Agent identities are declared, not authenticated. No execution or approval occurs.", json!({
+            "content": {
+                "type": "object",
+                "properties": {
+                    "agent_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+                    "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+                    "involved_agents": { "type": "array", "maxItems": 100, "items": { "type": "string", "minLength": 1, "maxLength": 128 } },
+                    "objective": { "type": "string", "minLength": 1, "maxLength": 4096 },
+                    "motivation": { "type": "string", "minLength": 1, "maxLength": 4096 },
+                    "risks": { "type": "string", "minLength": 1, "maxLength": 4096 },
+                    "paths": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "type": "string", "minLength": 1, "maxLength": 1024 } },
+                    "actions": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "type": "string", "minLength": 1, "maxLength": 1024 } }
+                },
+                "required": ["agent_id", "project_id", "involved_agents", "objective", "motivation", "risks", "paths", "actions"],
+                "additionalProperties": false
+            },
+            "previous": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "minLength": 1 },
+                    "revision": { "type": "integer", "minimum": 1 },
+                    "fingerprint": { "type": "string", "minLength": 64, "maxLength": 64 }
+                },
+                "required": ["id", "revision", "fingerprint"],
+                "additionalProperties": false
+            }
+        }), &["content"]),
+        tool("swarm_list_proposals", "List proposals", "List latest proposal revisions; expired approvals are reported as expired.", json!({}), &[]),
+        tool("swarm_get_proposal", "Get proposal", "Get the latest revision and exact fingerprint for review.", json!({
+            "id": { "type": "string", "minLength": 1 }
+        }), &["id"]),
         tool("swarm_list_jobs", "List agent jobs", "List jobs assigned to an existing agent.", json!({
             "agent_id": { "type": "string", "minLength": 1 }
         }), &["agent_id"]),
@@ -205,6 +236,60 @@ async fn call_tool(
     let broker = Broker::new(db.clone());
 
     match name {
+        "swarm_submit_proposal" => {
+            if args
+                .keys()
+                .any(|key| !matches!(key.as_str(), "content" | "previous"))
+            {
+                return Err("Only content and previous are accepted.".into());
+            }
+            let content: crate::proposal::ProposalContent = serde_json::from_value(
+                args.get("content")
+                    .cloned()
+                    .ok_or("Proposal content is required.")?,
+            )
+            .map_err(|_| "Invalid proposal content.".to_string())?;
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Previous {
+                id: String,
+                revision: i64,
+                fingerprint: String,
+            }
+            let previous: Option<Previous> = args
+                .get("previous")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose()
+                .map_err(|_| "Invalid previous revision.".to_string())?;
+            crate::proposal::submit(
+                db,
+                content,
+                previous
+                    .as_ref()
+                    .map(|p| (p.id.as_str(), p.revision, p.fingerprint.as_str())),
+            )
+            .await
+            .map(|p| json!(p))
+            .map_err(proposal_error)
+        }
+        "swarm_list_proposals" => {
+            if !args.is_empty() {
+                return Err("No arguments are accepted.".into());
+            }
+            crate::proposal::list(db)
+                .await
+                .map(|p| json!(p))
+                .map_err(proposal_error)
+        }
+        "swarm_get_proposal" => {
+            if args.keys().any(|key| key != "id") {
+                return Err("Only id is accepted.".into());
+            }
+            crate::proposal::get(db, required_string(args, "id")?)
+                .await
+                .map(|p| json!(p))
+                .map_err(proposal_error)
+        }
         "swarm_list_nodes" => registry
             .list_nodes()
             .await
@@ -383,6 +468,17 @@ fn database_error(error: sqlx::Error) -> String {
     }
 }
 
+fn proposal_error(error: crate::proposal::ProposalError) -> String {
+    match error {
+        crate::proposal::ProposalError::Database(_)
+        | crate::proposal::ProposalError::Serialization(_) => {
+            eprintln!("Proposal operation failed: {error}");
+            "The proposal operation failed.".into()
+        }
+        _ => error.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{handle_message, tool_result};
@@ -458,7 +554,7 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 16);
+        assert_eq!(names.len(), 19);
         assert!(names.contains(&"swarm_dispatch_ragno_simulation"));
         assert!(!names.contains(&"swarm_bind_agent_to_node"));
         assert!(!names.iter().any(|name| {
@@ -507,6 +603,73 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(invalid_transition["result"]["isError"], true);
+    }
+
+    #[tokio::test]
+    async fn proposal_tools_do_not_expose_decisions_or_trust_declared_identity() {
+        let db = Database::in_memory().await.unwrap();
+        db.init_schema().await.unwrap();
+        let registry = Registry::new(db.clone());
+        let project = registry.create_project("test").await.unwrap();
+        let agent = registry.register_agent(&project.id, "test").await.unwrap();
+        let ragno = RagnoDispatcher::disabled(db.clone());
+        let content = json!({
+            "agent_id": agent.id,
+            "project_id": project.id,
+            "involved_agents": [],
+            "objective": "objective", "motivation": "motivation", "risks": "risks",
+            "paths": ["/example"], "actions": ["review"]
+        });
+        let call = |name, arguments| {
+            json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": name, "arguments": arguments }
+            })
+        };
+        let submitted = handle_message(
+            &db,
+            &ragno,
+            call("swarm_submit_proposal", json!({"content": content})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(submitted["result"]["isError"], false);
+        let proposal = &submitted["result"]["structuredContent"];
+        assert_eq!(proposal["state"], "pending");
+        let rejected = handle_message(
+            &db,
+            &ragno,
+            call(
+                "swarm_approve_proposal",
+                json!({
+                    "id": proposal["id"], "agent_id": proposal["content"]["agent_id"]
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rejected["result"]["isError"], true);
+        let forged = handle_message(
+            &db,
+            &ragno,
+            call(
+                "swarm_submit_proposal",
+                json!({
+                    "content": proposal["content"], "state": "approved"
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(forged["result"]["isError"], true);
+        let fetched = handle_message(
+            &db,
+            &ragno,
+            call("swarm_get_proposal", json!({"id": proposal["id"]})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(fetched["result"]["structuredContent"]["state"], "pending");
     }
 
     #[tokio::test]

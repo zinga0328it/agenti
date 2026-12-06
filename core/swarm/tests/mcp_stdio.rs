@@ -86,7 +86,7 @@ fn stdio_server_supports_mcp_and_swarm_job_lifecycle() {
 
     let listed = request(&mut stdin, &mut stdout, 2, "tools/list", json!({}));
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 16);
+    assert_eq!(tools.len(), 19);
     assert!(!tools
         .iter()
         .any(|tool| tool["name"] == "swarm_bind_agent_to_node"));
