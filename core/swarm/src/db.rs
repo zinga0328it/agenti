@@ -210,6 +210,26 @@ impl Database {
         .execute(&self.pool)
         .await?;
 
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS signed_proposal_decisions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                proposal_id TEXT NOT NULL,
+                revision INTEGER NOT NULL,
+                fingerprint TEXT NOT NULL,
+                decision TEXT NOT NULL CHECK(decision IN ('approved', 'rejected', 'revision_requested')),
+                operator TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                decided_at INTEGER NOT NULL,
+                expires_at INTEGER,
+                environment TEXT NOT NULL,
+                signature BLOB NOT NULL CHECK(length(signature) = 64),
+                UNIQUE(proposal_id, revision),
+                FOREIGN KEY(proposal_id, revision) REFERENCES proposals(id, revision)
+            )",
+        )
+        .execute(&self.pool)
+        .await?;
+
         Ok(())
     }
 }
@@ -292,11 +312,11 @@ mod tests {
         assert_eq!(table_count.0, 1);
         let proposal_tables: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'
-             AND name IN ('proposals', 'proposal_decisions')",
+             AND name IN ('proposals', 'proposal_decisions', 'signed_proposal_decisions')",
         )
         .fetch_one(db.pool())
         .await
         .unwrap();
-        assert_eq!(proposal_tables, 2);
+        assert_eq!(proposal_tables, 3);
     }
 }

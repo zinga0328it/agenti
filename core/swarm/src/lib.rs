@@ -15,6 +15,7 @@ pub mod dispatcher;
 pub mod identity;
 pub mod locking;
 pub mod mcp;
+pub mod presidency_auth;
 pub mod proposal;
 pub mod ragno_dispatch;
 pub mod registry;

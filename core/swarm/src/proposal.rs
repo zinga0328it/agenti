@@ -44,7 +44,7 @@ pub enum ProposalError {
     Serialization(#[from] serde_json::Error),
 }
 
-fn fingerprint(id: &str, revision: i64, content: &str) -> String {
+pub(crate) fn fingerprint(id: &str, revision: i64, content: &str) -> String {
     let mut digest = Sha256::new();
     digest.update(b"ale-swarm-proposal-v1\0");
     digest.update((id.len() as u64).to_be_bytes());
@@ -189,7 +189,9 @@ pub async fn get(db: &Database, id: &str) -> Result<Proposal, ProposalError> {
         .fetch_optional(db.pool())
         .await?
         .ok_or(ProposalError::Conflict)?;
-    decode(row)
+    let mut proposal = decode(row)?;
+    mark_unsigned_history(db, &mut proposal).await?;
+    Ok(proposal)
 }
 
 pub async fn list(db: &Database) -> Result<Vec<Proposal>, ProposalError> {
@@ -199,9 +201,55 @@ pub async fn list(db: &Database) -> Result<Vec<Proposal>, ProposalError> {
     )
     .fetch_all(db.pool())
     .await?;
-    rows.into_iter().map(decode).collect()
+    let mut proposals = rows
+        .into_iter()
+        .map(decode)
+        .collect::<Result<Vec<_>, _>>()?;
+    for proposal in &mut proposals {
+        mark_unsigned_history(db, proposal).await?;
+    }
+    Ok(proposals)
 }
 
+async fn mark_unsigned_history(
+    db: &Database,
+    proposal: &mut Proposal,
+) -> Result<(), ProposalError> {
+    if matches!(
+        proposal.state.as_str(),
+        "approved" | "rejected" | "revision_requested" | "expired"
+    ) {
+        let has_signed_decision: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM signed_proposal_decisions
+             WHERE proposal_id = ? AND revision = ?)",
+        )
+        .bind(&proposal.id)
+        .bind(proposal.revision)
+        .fetch_one(db.pool())
+        .await?;
+        let has_legacy_decision: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM proposal_decisions
+             WHERE proposal_id = ? AND revision = ?)",
+        )
+        .bind(&proposal.id)
+        .bind(proposal.revision)
+        .fetch_one(db.pool())
+        .await?;
+        if has_signed_decision && has_legacy_decision {
+            return Err(ProposalError::Integrity);
+        }
+        if has_signed_decision {
+            proposal.state = format!("unverified_{}", proposal.state);
+        } else if has_legacy_decision {
+            proposal.state = format!("historical_{}", proposal.state);
+        } else {
+            proposal.state = format!("unverified_{}", proposal.state);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 pub struct DecisionRequest<'a> {
     pub id: &'a str,
     pub revision: i64,
@@ -212,7 +260,7 @@ pub struct DecisionRequest<'a> {
     pub expires_at: Option<i64>,
 }
 
-/// Local operator interface only; caller must enforce OS-level access control.
+#[cfg(test)]
 pub async fn decide(db: &Database, request: DecisionRequest<'_>) -> Result<(), ProposalError> {
     let DecisionRequest {
         id,
@@ -414,7 +462,10 @@ mod tests {
             .execute(db.pool())
             .await
             .unwrap();
-        assert_eq!(get(&db, &second.id).await.unwrap().state, "expired");
+        assert_eq!(
+            get(&db, &second.id).await.unwrap().state,
+            "historical_expired"
+        );
     }
 
     #[tokio::test]
@@ -556,5 +607,41 @@ mod tests {
         let audit: (String, String) = sqlx::query_as("SELECT decision, fingerprint FROM proposal_decisions WHERE proposal_id = ? AND revision = 1")
             .bind(&first.id).fetch_one(db.pool()).await.unwrap();
         assert_eq!(audit, ("revision_requested".into(), first.fingerprint));
+    }
+
+    #[tokio::test]
+    async fn proposal_reads_distinguish_legacy_history_from_unverified_state() {
+        let (db, content) = setup().await;
+        let historical = submit(&db, content.clone(), None).await.unwrap();
+        decide(
+            &db,
+            DecisionRequest {
+                id: &historical.id,
+                revision: historical.revision,
+                hash: &historical.fingerprint,
+                decision: "rejected",
+                operator: "operator",
+                reason: "legacy decision",
+                expires_at: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let unverified = submit(&db, content, None).await.unwrap();
+        sqlx::query("UPDATE proposals SET state = 'rejected' WHERE id = ?")
+            .bind(&unverified.id)
+            .execute(db.pool())
+            .await
+            .unwrap();
+
+        assert_eq!(
+            get(&db, &historical.id).await.unwrap().state,
+            "historical_rejected"
+        );
+        assert_eq!(
+            get(&db, &unverified.id).await.unwrap().state,
+            "unverified_rejected"
+        );
     }
 }

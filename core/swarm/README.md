@@ -73,31 +73,21 @@ revisione, ID e impronta SHA256. Per una revisione inviare un nuovo
 solo una proposta pending o con revisione richiesta puo essere rivista.
 Le versioni precedenti rimangono nel database.
 
-Le decisioni non sono esposte via MCP. La CLI separata accetta soltanto
-una decisione per la versione corrente, esattamente identificata da ID,
-revisione e impronta. Approvazione e rifiuto non eseguono alcuna azione.
-L'operatore deve esaminare la proposta e usare, ad esempio:
-
-```text
-swarm-proposals approve --db PATH --id ID --revision N --fingerprint SHA256 --operator LABEL --reason TEXT --expires 2027-01-01T00:00:00Z
-swarm-proposals reject --db PATH --id ID --revision N --fingerprint SHA256 --operator LABEL --reason TEXT
-swarm-proposals request-revision --db PATH --id ID --revision N --fingerprint SHA256 --operator LABEL --reason TEXT
-```
-
-Le decisioni e il relativo audit sono salvati atomicamente in
-`proposal_decisions`; il termine e obbligatorio per l'approvazione. Dopo
-la scadenza, le letture riportano `expired` senza modificare lo storico.
-Decisioni ripetute, scadute o riferite a una versione diversa sono rifiutate.
-La migrazione delle tabelle e additiva e non altera i record precedenti.
-
-**Confine di fiducia:** questa CLI non autentica un operatore umano;
-`--operator` e soltanto un'etichetta dichiarata. SQLite non separa i permessi
-di scrittura per tabella: chi puo scrivere direttamente il database puo
-anche falsificare le decisioni o eseguire la CLI. Impedire autoapprovazioni
-fuori dall'API MCP richiede un confine OS/servizio autenticato separato,
-non ancora implementato. Non trattare questi record come autorizzazioni
-operative, ne esporre filesystem o CLI agli agenti. Non inserire segreti o
-dati riservati nelle proposte. Nessun dispatcher usa queste decisioni.
+Le decisioni non sono esposte via MCP. La vecchia CLI non registra decisioni:
+le righe non firmate gia presenti in `proposal_decisions` restano solo
+storiche, e lo stato viene mostrato con prefisso `historical_`. Le nuove
+decisioni passano dal modulo `presidency_auth`: `DecisionSigner` firma i
+claim Ed25519 e `DecisionVerifier` verifica la firma prima di registrare.
+la firma lega proposta, revisione, fingerprint SHA256, decisione, operatore,
+motivazione, istante, scadenza e ambiente. Il verificatore riceve operatore,
+ambiente e chiave pubblica fidata dalla configurazione esterna e richiede
+corrispondenza esatta; nessuna chiave fidata viene letta dal database.
+La decisione firmata e la riga audit sono scritte nella
+stessa transazione. La migrazione crea solo la tabella additiva
+`signed_proposal_decisions` e conserva le righe storiche. Una firma non valida,
+scaduta, duplicata, di un operatore non fidato o di un agente coinvolto e'
+rifiutata. Nessun endpoint MCP espone la registrazione delle decisioni.
+Nessun dispatcher usa queste decisioni come esecuzione automatica.
 
 ## Correzioni al core
 
