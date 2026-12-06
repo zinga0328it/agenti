@@ -71,12 +71,6 @@ pub struct RagnoConfig {
     pub user: String,
     pub identity_file: PathBuf,
     pub known_hosts: PathBuf,
-    pub zinga_host: Ipv6Addr,
-    pub zinga_port: u16,
-    pub zinga_user: String,
-    pub zinga_identity_file: PathBuf,
-    pub zinga_known_hosts: PathBuf,
-    pub zinga_application_key_file: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -88,12 +82,6 @@ struct LocalConfig {
     user: Option<String>,
     identity_file: Option<PathBuf>,
     known_hosts: Option<PathBuf>,
-    zinga_host: Option<String>,
-    zinga_port: Option<u16>,
-    zinga_user: Option<String>,
-    zinga_identity_file: Option<PathBuf>,
-    zinga_known_hosts: Option<PathBuf>,
-    zinga_application_key_file: Option<PathBuf>,
 }
 
 impl RagnoConfig {
@@ -116,12 +104,6 @@ impl RagnoConfig {
             user: required(local.user)?,
             identity_file: required(local.identity_file)?,
             known_hosts: required(local.known_hosts)?,
-            zinga_host: parse_host(local.zinga_host)?,
-            zinga_port: required(local.zinga_port)?,
-            zinga_user: required(local.zinga_user)?,
-            zinga_identity_file: required(local.zinga_identity_file)?,
-            zinga_known_hosts: required(local.zinga_known_hosts)?,
-            zinga_application_key_file: required(local.zinga_application_key_file)?,
         };
         config.validate()?;
         Ok(Some(config))
@@ -129,16 +111,10 @@ impl RagnoConfig {
 
     fn validate(&self) -> Result<(), DispatchError> {
         if !is_yggdrasil_address(self.host)
-            || !is_yggdrasil_address(self.zinga_host)
             || self.port == 0
-            || self.zinga_port == 0
             || !valid_user(&self.user)
-            || !valid_user(&self.zinga_user)
             || !valid_path(&self.identity_file)
             || !valid_path(&self.known_hosts)
-            || !valid_path(&self.zinga_identity_file)
-            || !valid_path(&self.zinga_known_hosts)
-            || !valid_path(&self.zinga_application_key_file)
         {
             return Err(DispatchError::InvalidConfig);
         }
@@ -200,16 +176,8 @@ impl SshTransport {
         Ok(Self { config })
     }
 
-    fn remote_command(&self) -> String {
-        format!(
-            "{WORKER_COMMAND} {} {} {} {} {} {}",
-            self.config.zinga_host,
-            self.config.zinga_port,
-            self.config.zinga_user,
-            self.config.zinga_identity_file.display(),
-            self.config.zinga_known_hosts.display(),
-            self.config.zinga_application_key_file.display()
-        )
+    fn remote_command(&self) -> &'static str {
+        WORKER_COMMAND
     }
 }
 
@@ -817,12 +785,6 @@ mod tests {
             user: "ale".to_string(),
             identity_file: "/tmp/ale_ragno_id".into(),
             known_hosts: "/tmp/ale_ragno_hosts".into(),
-            zinga_host: "200::2".parse().unwrap(),
-            zinga_port: 22,
-            zinga_user: "ragno".to_string(),
-            zinga_identity_file: "/var/lib/ragno/zinga_id".into(),
-            zinga_known_hosts: "/var/lib/ragno/zinga_hosts".into(),
-            zinga_application_key_file: "/var/lib/ragno/app_key".into(),
         }
     }
 

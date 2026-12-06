@@ -551,12 +551,6 @@ mod tests {
             user: "ale".to_string(),
             identity_file: "/tmp/ale_ragno_id".into(),
             known_hosts: "/tmp/ale_ragno_hosts".into(),
-            zinga_host: "200::2".parse().unwrap(),
-            zinga_port: 22,
-            zinga_user: "ragno".to_string(),
-            zinga_identity_file: "/var/lib/ragno/zinga_id".into(),
-            zinga_known_hosts: "/var/lib/ragno/zinga_hosts".into(),
-            zinga_application_key_file: "/var/lib/ragno/app_key".into(),
         };
         let ragno = RagnoDispatcher::enabled(
             db.clone(),

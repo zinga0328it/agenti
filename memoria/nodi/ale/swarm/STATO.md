@@ -58,3 +58,12 @@
 - Test reale superato in 16.82 secondi.
 - Protezioni anti-flood ancora da implementare.
 - Nessuna integrazione nel MCP di produzione.
+
+## Collaudo integrato 06/12/2026
+- MCP locale, ALE, RAGNO e ZINGA: PASS.
+- Comando SSH fisso senza argomenti.
+- Autenticazione e revoca reale: PASS.
+- Deduplicazione persistente: PASS.
+- 30 test automatici superati.
+- Nessun agente reale avviato.
+- Connettore Lia ancora da aggiornare.

@@ -35,18 +35,11 @@ non vengono ritentati. Un esito positivo richiede ID corrispondente,
 persistiti. Il job incerto resta `running` e la riserva impedisce un nuovo
 invio.
 
-Il dispatch e disabilitato se manca `SWARM_RAGNO_CONFIG`. Per abilitarlo,
-`SWARM_RAGNO_CONFIG` deve indicare un file JSON locale fuori dal repository,
-con `enabled: true`, host/porta/utente, percorsi assoluti a chiave SSH e
-`known_hosts` pinning per ALE→RAGNO, e i parametri statici richiesti dal worker
-per RAGNO→ZINGA (`zinga_host`, `zinga_port`, `zinga_user`,
-`zinga_identity_file`, `zinga_known_hosts`, `zinga_application_key_file`).
-Il server legge solo il file di configurazione; le chiavi non sono lette nel
-processo MCP. Entrambi gli host devono essere IPv6 Yggdrasil. SSH non legge
-configurazioni utente/agenti, verifica la host key Ed25519, disabilita
-forwarding e invoca esclusivamente `ragno-swarm-worker` con argomenti
-convalidati; la descrizione viaggia solo come JSON su stdin. Il test usa un
-trasporto simulato e non apre connessioni.
+Il dispatch e disabilitato per default.
+SWARM_RAGNO_CONFIG indica un JSON locale con enabled,
+host, port, user, identity_file e known_hosts.
+SSH invoca soltanto ragno-swarm-worker senza argomenti.
+RAGNO gestisce autonomamente il collegamento a ZINGA.
 
 ## Correzioni al core
 
