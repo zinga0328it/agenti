@@ -97,8 +97,36 @@ competenza. Esempio:
 - agente Cloudflare → `infra/cloudflared/`
 - agente MCP → (area dedicata, non ancora attivata)
 
-Un agente non deve modificare file al di fuori della propria area senza una
-ragione esplicita e documentata nel messaggio di commit.
+Un agente non deve modificare file al di fuori della propria area. Se serve
+un intervento di un altro specialista, deve coordinarsi con lui e presentare
+la proposta tramite ALE/MCP alla presidenza. Una motivazione nel commit non
+sostituisce l'approvazione. Le modifiche non gia' autorizzate attendono una
+decisione esplicita; ciascuno specialista esegue soltanto la propria parte
+del perimetro approvato. Restano valide le regole della sezione 11.
+
+### 4.1. Sviluppo modulare obbligatorio (decisione 2026-12-06)
+
+- Progettare e sviluppare software per moduli piccoli, coesi e indipendenti
+  per quanto consentito dal progetto, ciascuno con una responsabilita'
+  definita, confini di competenza, interfacce esplicite e test mirati.
+- Suddividere ogni obiettivo in micro-compiti verificabili, assegnati agli
+  specialisti competenti. Separare, dove pertinente, logica di dominio,
+  persistenza, interfacce, trasporto e sicurezza. Evitare accoppiamento
+  inutile, duplicazioni e frammentazione artificiale.
+- Documentare le dipendenze e i contratti tra moduli; concordare con gli
+  altri specialisti ogni modifica a un'interfaccia condivisa. Nessun agente
+  invade la cartella di un altro agente.
+- Integrare e collaudare incrementalmente le singole parti, mantenendo
+  separati i rami, i test di modulo e i test di integrazione. Non alterare
+  produzione o progetti altrui per facilitare un'integrazione.
+- Un'architettura monolitica e' ammessa soltanto su richiesta esplicita
+  dell'operatore umano. Gli agenti e gli orchestratori non possono decidere
+  autonomamente tale eccezione. Anche l'eccezione resta soggetta alle
+  autorizzazioni e ai controlli previsti dalla sezione 11.
+
+Queste sono regole progettuali vincolanti; il loro inserimento nel
+repository non costituisce un'attivazione automatica degli agenti ne'
+un'autorizzazione a eseguire modifiche.
 
 ## 5. Regole per le configurazioni LIVE
 
