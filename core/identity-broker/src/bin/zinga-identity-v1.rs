@@ -1,0 +1,545 @@
+use identity_broker::{
+    Broker, Challenge, Credential, Error as BrokerError, Identity, IssuedCredential, Kind,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    io::{Read, Write},
+    process::ExitCode,
+};
+use zeroize::{Zeroize, Zeroizing};
+
+const MAX_FRAME: usize = 128 * 1024;
+const MAX_REQUEST: usize = 32 * 1024;
+const CHALLENGE_LIFETIME: i64 = 5 * 60;
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum WireKind {
+    Node,
+    Agent,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct WireIdentity {
+    kind: WireKind,
+    name: String,
+}
+
+impl WireIdentity {
+    fn into_identity(self) -> Result<Identity, DispatchError> {
+        let kind = match self.kind {
+            WireKind::Node => Kind::Node,
+            WireKind::Agent => Kind::Agent,
+        };
+        Identity::new(kind, &self.name).map_err(|_| DispatchError::Rejected)
+    }
+}
+
+impl From<Identity> for WireIdentity {
+    fn from(identity: Identity) -> Self {
+        Self {
+            kind: match identity.kind {
+                Kind::Node => WireKind::Node,
+                Kind::Agent => WireKind::Agent,
+            },
+            name: identity.name,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(transparent)]
+struct SecretText(String);
+
+impl Serialize for SecretText {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl Drop for SecretText {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Request {
+    Challenge {
+        identity: WireIdentity,
+    },
+    Authenticate {
+        identity: WireIdentity,
+        nonce: String,
+        expires_at: i64,
+        signature: SecretText,
+    },
+    Authorize {
+        credential: SecretText,
+        nonce: String,
+        request: SecretText,
+        signature: SecretText,
+    },
+    Revoke {
+        credential: SecretText,
+        nonce: String,
+        signature: SecretText,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+enum Response {
+    Challenge {
+        identity: WireIdentity,
+        nonce: String,
+        expires_at: i64,
+    },
+    Issued {
+        credential: SecretText,
+        expires_at: i64,
+    },
+    Authorized {
+        identity: WireIdentity,
+        replacement: Option<Issued>,
+    },
+    Rejected,
+    Revoked,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Issued {
+    credential: SecretText,
+    expires_at: i64,
+}
+
+impl From<IssuedCredential> for Issued {
+    fn from(issued: IssuedCredential) -> Self {
+        Self {
+            credential: SecretText(hex::encode(issued.credential.as_bytes())),
+            expires_at: issued.expires_at,
+        }
+    }
+}
+
+#[derive(Debug)]
+enum DispatchError {
+    Rejected,
+    Internal,
+    Output,
+}
+
+fn broker_error(error: BrokerError) -> DispatchError {
+    match error {
+        BrokerError::Rejected | BrokerError::InvalidIdentity => DispatchError::Rejected,
+        _ => DispatchError::Internal,
+    }
+}
+
+fn decode_hex<const N: usize>(value: &str) -> Result<[u8; N], DispatchError> {
+    let bytes = Zeroizing::new(hex::decode(value).map_err(|_| DispatchError::Rejected)?);
+    bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| DispatchError::Rejected)
+}
+
+fn decode_secret_hex(value: &SecretText) -> Result<Zeroizing<Vec<u8>>, DispatchError> {
+    hex::decode(&value.0)
+        .map(Zeroizing::new)
+        .map_err(|_| DispatchError::Rejected)
+}
+
+fn canonical_request(recipient: &str, operation: &str, context: &[u8], payload: &[u8]) -> Vec<u8> {
+    let mut request = b"ale/request/v1\0".to_vec();
+    for field in [recipient.as_bytes(), operation.as_bytes(), context, payload] {
+        request.extend_from_slice(&(field.len() as u64).to_be_bytes());
+        request.extend_from_slice(field);
+    }
+    request
+}
+
+fn valid_canonical_request(request: &[u8]) -> bool {
+    if request.len() > MAX_REQUEST || !request.starts_with(b"ale/request/v1\0") {
+        return false;
+    }
+    let mut cursor = b"ale/request/v1\0".len();
+    let mut text_fields = Vec::with_capacity(2);
+    for index in 0..4 {
+        let Some(length_bytes) = request.get(cursor..cursor.saturating_add(8)) else {
+            return false;
+        };
+        let Ok(length_bytes) = <[u8; 8]>::try_from(length_bytes) else {
+            return false;
+        };
+        cursor += 8;
+        let Ok(length) = usize::try_from(u64::from_be_bytes(length_bytes)) else {
+            return false;
+        };
+        let Some(end) = cursor.checked_add(length) else {
+            return false;
+        };
+        let Some(field) = request.get(cursor..end) else {
+            return false;
+        };
+        if index < 2 {
+            let Ok(value) = std::str::from_utf8(field) else {
+                return false;
+            };
+            if value.is_empty() {
+                return false;
+            }
+            text_fields.push(value);
+        }
+        cursor = end;
+    }
+    cursor == request.len() && text_fields.len() == 2
+}
+
+fn dispatch(broker: &mut Broker, frame: &[u8]) -> Result<Response, DispatchError> {
+    if frame.len() > MAX_FRAME
+        || !frame.ends_with(b"\n")
+        || frame[..frame.len() - 1].contains(&b'\n')
+    {
+        return Err(DispatchError::Rejected);
+    }
+    let request: Request =
+        serde_json::from_slice(&frame[..frame.len() - 1]).map_err(|_| DispatchError::Rejected)?;
+    match request {
+        Request::Challenge { identity } => {
+            let identity = identity.into_identity()?;
+            let challenge = broker.challenge(&identity).map_err(broker_error)?;
+            Ok(Response::Challenge {
+                identity: challenge.identity.into(),
+                nonce: hex::encode(challenge.nonce),
+                expires_at: challenge.expires_at,
+            })
+        }
+        Request::Authenticate {
+            identity,
+            nonce,
+            expires_at,
+            signature,
+        } => {
+            let identity = identity.into_identity()?;
+            let now = current_time()?;
+            if expires_at <= now || expires_at > now.saturating_add(CHALLENGE_LIFETIME) {
+                return Err(DispatchError::Rejected);
+            }
+            let nonce = decode_hex::<32>(&nonce)?;
+            let signature = decode_hex::<64>(&signature.0)?;
+            let challenge = Challenge {
+                identity,
+                nonce,
+                expires_at,
+            };
+            let issued = broker
+                .authenticate(&challenge, &signature)
+                .map_err(broker_error)?;
+            Ok(Response::Issued {
+                credential: SecretText(hex::encode(issued.credential.as_bytes())),
+                expires_at: issued.expires_at,
+            })
+        }
+        Request::Authorize {
+            credential,
+            nonce,
+            request,
+            signature,
+        } => {
+            let credential = Credential::from_bytes(decode_hex::<32>(&credential.0)?);
+            let nonce = decode_hex::<32>(&nonce)?;
+            let request = decode_secret_hex(&request)?;
+            let signature = decode_hex::<64>(&signature.0)?;
+            let revoke_request = canonical_request("zinga", "revoke_credential", &[], &[]);
+            if !valid_canonical_request(&request) || request.as_slice() == revoke_request {
+                return Err(DispatchError::Rejected);
+            }
+            let authorization = broker
+                .authorize_request(&credential, nonce, &request, &signature)
+                .map_err(broker_error)?;
+            Ok(Response::Authorized {
+                identity: authorization.identity.into(),
+                replacement: authorization.replacement.map(Into::into),
+            })
+        }
+        Request::Revoke {
+            credential,
+            nonce,
+            signature,
+        } => {
+            let credential = Credential::from_bytes(decode_hex::<32>(&credential.0)?);
+            let nonce = decode_hex::<32>(&nonce)?;
+            let signature = decode_hex::<64>(&signature.0)?;
+            broker
+                .revoke_authenticated_credential(&credential, nonce, &signature)
+                .map_err(broker_error)?;
+            Ok(Response::Revoked)
+        }
+    }
+}
+
+fn current_time() -> Result<i64, DispatchError> {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| DispatchError::Internal)?
+        .as_secs();
+    i64::try_from(seconds).map_err(|_| DispatchError::Internal)
+}
+
+fn response_frame(broker: &mut Broker, frame: &[u8]) -> Result<Zeroizing<Vec<u8>>, DispatchError> {
+    let response = match dispatch(broker, frame) {
+        Ok(response) => response,
+        Err(DispatchError::Rejected) => Response::Rejected,
+        Err(error) => return Err(error),
+    };
+    let mut output =
+        Zeroizing::new(serde_json::to_vec(&response).map_err(|_| DispatchError::Output)?);
+    output.push(b'\n');
+    if output.len() > MAX_FRAME {
+        return Err(DispatchError::Output);
+    }
+    Ok(output)
+}
+
+fn run() -> Result<(), ()> {
+    let mut frame = Zeroizing::new(Vec::new());
+    std::io::stdin()
+        .take((MAX_FRAME + 1) as u64)
+        .read_to_end(&mut frame)
+        .map_err(|_| ())?;
+
+    let mut broker =
+        Broker::open(std::env::var_os("ZINGA_IDENTITY_BROKER_DB").ok_or(())?).map_err(|_| ())?;
+    let output = response_frame(&mut broker, &frame).map_err(|_| ())?;
+    std::io::stdout().write_all(&output).map_err(|_| ())
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(()) => {
+            eprintln!("identity broker request failed");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+    use identity_broker::{challenge_message, request_message};
+    use tempfile::tempdir;
+
+    fn test_broker() -> (tempfile::TempDir, Broker, Identity, SigningKey) {
+        let dir = tempdir().unwrap();
+        let mut broker = Broker::open(dir.path().join("broker.sqlite")).unwrap();
+        let identity = Identity::new(Kind::Agent, "ale_test").unwrap();
+        let key = SigningKey::from_bytes(&[33; 32]);
+        broker
+            .register(&identity, key.verifying_key().to_bytes())
+            .unwrap();
+        (dir, broker, identity, key)
+    }
+
+    fn frame(json: &str) -> Vec<u8> {
+        format!("{json}\n").into_bytes()
+    }
+
+    fn response(broker: &mut Broker, request: &str) -> Response {
+        let output = response_frame(broker, &frame(request))
+            .unwrap_or_else(|error| panic!("internal test error: {error:?}"));
+        assert!(output.ends_with(b"\n"));
+        serde_json::from_slice(&output).unwrap()
+    }
+
+    fn challenge_wire(identity: &Identity) -> String {
+        let kind = match identity.kind {
+            Kind::Node => "node",
+            Kind::Agent => "agent",
+        };
+        format!(
+            r#"{{"op":"challenge","identity":{{"kind":"{kind}","name":"{}"}}}}"#,
+            identity.name
+        )
+    }
+
+    fn issued_credential(
+        broker: &mut Broker,
+        identity: &Identity,
+        key: &SigningKey,
+    ) -> ([u8; 32], i64) {
+        let challenge = broker.challenge(identity).unwrap();
+        let signature = key.sign(&challenge_message(&challenge)).to_bytes();
+        let issued = broker.authenticate(&challenge, &signature).unwrap();
+        (*issued.credential.as_bytes(), issued.expires_at)
+    }
+
+    #[test]
+    fn simulated_ale_wire_challenge_authenticate_authorize_and_replay() {
+        let (_dir, mut broker, identity, key) = test_broker();
+        let challenge = match response(&mut broker, &challenge_wire(&identity)) {
+            Response::Challenge {
+                identity: wire_identity,
+                nonce,
+                expires_at,
+            } => {
+                assert_eq!(wire_identity.name, identity.name);
+                assert!(expires_at > 0);
+                (nonce, expires_at)
+            }
+            _ => panic!("expected challenge"),
+        };
+        let nonce = decode_hex::<32>(&challenge.0).unwrap();
+        let proof = Challenge {
+            identity: identity.clone(),
+            nonce,
+            expires_at: challenge.1,
+        };
+        assert!(challenge.1 <= current_time().unwrap() + CHALLENGE_LIFETIME);
+        let signature = key.sign(&challenge_message(&proof)).to_bytes();
+        let auth = format!(
+            r#"{{"op":"authenticate","identity":{{"kind":"agent","name":"{}"}},"nonce":"{}","expires_at":{},"signature":"{}"}}"#,
+            identity.name,
+            challenge.0,
+            challenge.1,
+            hex::encode(signature)
+        );
+        let (credential, expires_at) = match response(&mut broker, &auth) {
+            Response::Issued {
+                credential,
+                expires_at,
+            } => (decode_hex::<32>(&credential.0).unwrap(), expires_at),
+            _ => panic!("expected issued credential"),
+        };
+        assert!(expires_at > current_time().unwrap());
+
+        let request = canonical_request("ale", "read_status", b"context", b"payload");
+        let request_nonce = [71; 32];
+        let credential = Credential::from_bytes(credential);
+        let signature = key
+            .sign(&request_message(&credential, &request_nonce, &request))
+            .to_bytes();
+        let authorize = format!(
+            r#"{{"op":"authorize","credential":"{}","nonce":"{}","request":"{}","signature":"{}"}}"#,
+            hex::encode(credential.as_bytes()),
+            hex::encode(request_nonce),
+            hex::encode(&request),
+            hex::encode(signature)
+        );
+        match response(&mut broker, &authorize) {
+            Response::Authorized {
+                identity: authorized,
+                replacement: None,
+            } => assert_eq!(authorized.name, identity.name),
+            _ => panic!("expected authorization"),
+        }
+        assert!(matches!(
+            response(&mut broker, &authorize),
+            Response::Rejected
+        ));
+    }
+
+    #[test]
+    fn revoke_wire_is_authenticated_atomic_and_not_admin() {
+        let (_dir, mut broker, identity, key) = test_broker();
+        let (credential_bytes, _) = issued_credential(&mut broker, &identity, &key);
+        let credential = Credential::from_bytes(credential_bytes);
+        let nonce = [19; 32];
+        let request = canonical_request("zinga", "revoke_credential", &[], &[]);
+        let signature = key
+            .sign(&request_message(&credential, &nonce, &request))
+            .to_bytes();
+        let revoke = format!(
+            r#"{{"op":"revoke","credential":"{}","nonce":"{}","signature":"{}"}}"#,
+            hex::encode(credential.as_bytes()),
+            hex::encode(nonce),
+            hex::encode(signature)
+        );
+        assert!(matches!(response(&mut broker, &revoke), Response::Revoked));
+        assert!(matches!(response(&mut broker, &revoke), Response::Rejected));
+        let operation = canonical_request("ale", "read_status", b"", b"");
+        let next_nonce = [20; 32];
+        let signature = key
+            .sign(&request_message(&credential, &next_nonce, &operation))
+            .to_bytes();
+        assert!(matches!(
+            broker.authorize_request(&credential, next_nonce, &operation, &signature),
+            Err(BrokerError::Rejected)
+        ));
+
+        let administrative =
+            frame(r#"{"op":"revoke_identity","identity":{"kind":"agent","name":"ale_test"}}"#);
+        assert!(matches!(
+            response_frame(&mut broker, &administrative)
+                .map(|wire| serde_json::from_slice::<Response>(&wire).unwrap()),
+            Ok(Response::Rejected)
+        ));
+    }
+
+    #[test]
+    fn frames_hex_canonical_requests_and_schemas_are_bounded() {
+        let (_dir, mut broker, _identity, _key) = test_broker();
+        assert!(matches!(
+            dispatch(&mut broker, &vec![b' '; MAX_FRAME + 1]),
+            Err(DispatchError::Rejected)
+        ));
+        assert!(matches!(
+            dispatch(
+                &mut broker,
+                &frame(
+                    r#"{"op":"challenge","identity":{"kind":"agent","name":"ale_test"},"admin":true}"#
+                )
+            ),
+            Err(DispatchError::Rejected)
+        ));
+        assert!(matches!(
+            response(
+                &mut broker,
+                r#"{"op":"authenticate","identity":{"kind":"agent","name":"ale_test"},"nonce":"00","expires_at":1,"signature":"00"}"#
+            ),
+            Response::Rejected
+        ));
+        assert!(!valid_canonical_request(b"ale/request/v1\0"));
+        assert!(valid_canonical_request(&canonical_request(
+            "ale",
+            "read",
+            &[],
+            &[]
+        )));
+        let mut trailing = canonical_request("ale", "read", &[], &[]);
+        trailing.push(0);
+        assert!(!valid_canonical_request(&trailing));
+        assert!(!valid_canonical_request(&vec![0; MAX_REQUEST + 1]));
+    }
+
+    #[test]
+    fn authorize_cannot_use_the_special_revoke_operation() {
+        let (_dir, mut broker, identity, key) = test_broker();
+        let (credential_bytes, _) = issued_credential(&mut broker, &identity, &key);
+        let credential = Credential::from_bytes(credential_bytes);
+        let request = canonical_request("zinga", "revoke_credential", &[], &[]);
+        let nonce = [54; 32];
+        let signature = key
+            .sign(&request_message(&credential, &nonce, &request))
+            .to_bytes();
+        let authorize = format!(
+            r#"{{"op":"authorize","credential":"{}","nonce":"{}","request":"{}","signature":"{}"}}"#,
+            hex::encode(credential.as_bytes()),
+            hex::encode(nonce),
+            hex::encode(&request),
+            hex::encode(signature)
+        );
+        assert!(matches!(
+            response(&mut broker, &authorize),
+            Response::Rejected
+        ));
+    }
+}

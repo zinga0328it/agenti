@@ -335,6 +335,59 @@ impl Broker {
         self.authorize_at(credential, nonce, request, signature, now()?)
     }
 
+    /// Authenticate and revoke only the presented credential in one serialized transaction.
+    /// If this request rotates the credential, the replacement is revoked before commit too.
+    pub fn revoke_authenticated_credential(
+        &mut self,
+        credential: &Credential,
+        nonce: [u8; 32],
+        signature: &[u8; 64],
+    ) -> Result<Identity, Error> {
+        self.revoke_authenticated_credential_at(credential, nonce, signature, now()?)
+    }
+
+    fn revoke_authenticated_credential_at(
+        &mut self,
+        credential: &Credential,
+        nonce: [u8; 32],
+        signature: &[u8; 64],
+        time: i64,
+    ) -> Result<Identity, Error> {
+        let request = canonical_request("zinga", "revoke_credential", &[], &[]);
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let authorization = match authorize_tx(&tx, credential, nonce, &request, signature, time) {
+            Ok(authorization) => authorization,
+            Err(Error::Rejected) => {
+                tx.commit()?;
+                return Err(Error::Rejected);
+            }
+            Err(error) => return Err(error),
+        };
+        let target = authorization
+            .replacement
+            .as_ref()
+            .map(|replacement| &replacement.credential)
+            .unwrap_or(credential);
+        let digest = Sha256::digest(target.as_bytes());
+        let count = tx.execute(
+            "UPDATE credentials SET revoked=1 WHERE digest=?1 AND revoked=0",
+            params![digest.as_slice()],
+        )?;
+        if count != 1 {
+            return Err(Error::Rejected);
+        }
+        audit(
+            &tx,
+            time,
+            "credential_revoked",
+            Some(&authorization.identity),
+        )?;
+        tx.commit()?;
+        Ok(authorization.identity)
+    }
+
     fn authorize_at(
         &mut self,
         credential: &Credential,
@@ -343,70 +396,16 @@ impl Broker {
         signature: &[u8; 64],
         time: i64,
     ) -> Result<Authorization, Error> {
-        let digest = Sha256::digest(credential.as_bytes());
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let row: Option<(String, String, Vec<u8>, i64)> = tx
-            .query_row(
-                "SELECT c.kind, c.name, i.public_key, c.expires_at FROM credentials c
-             JOIN identities i ON i.kind=c.kind AND i.name=c.name
-             WHERE c.digest=?1 AND c.revoked=0 AND c.expires_at>?2 AND i.revoked=0",
-                params![digest.as_slice(), time],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )
-            .optional()?;
-        let parsed = row.and_then(|(kind, name, key, expires)| {
-            let kind = match kind.as_str() {
-                "node" => Kind::Node,
-                "agent" => Kind::Agent,
-                _ => return None,
-            };
-            let key = VerifyingKey::from_bytes(&<[u8; 32]>::try_from(key.as_slice()).ok()?).ok()?;
-            Some((Identity { kind, name }, key, expires))
-        });
-        let Some((identity, key, expires_at)) = parsed else {
-            audit(&tx, time, "request_rejected", None)?;
+        let result = authorize_tx(&tx, credential, nonce, request, signature, time);
+        if matches!(&result, Err(Error::Rejected)) {
             tx.commit()?;
-            return Err(Error::Rejected);
-        };
-        if key
-            .verify_strict(
-                &request_message(credential, &nonce, request),
-                &Signature::from_bytes(signature),
-            )
-            .is_err()
-        {
-            audit(&tx, time, "request_rejected", Some(&identity))?;
-            tx.commit()?;
-            return Err(Error::Rejected);
+            return result;
         }
-        let inserted = tx.execute(
-            "INSERT OR IGNORE INTO used_nonces(digest, nonce) VALUES (?1, ?2)",
-            params![digest.as_slice(), nonce.as_slice()],
-        )?;
-        if inserted == 0 {
-            audit(&tx, time, "replay_rejected", Some(&identity))?;
-            tx.commit()?;
-            return Err(Error::Rejected);
-        }
-        let replacement = if expires_at - time <= ROTATE_BEFORE {
-            tx.execute(
-                "UPDATE credentials SET revoked=1 WHERE digest=?1",
-                params![digest.as_slice()],
-            )?;
-            let replacement = issue(&tx, &identity, time)?;
-            audit(&tx, time, "credential_rotated", Some(&identity))?;
-            Some(replacement)
-        } else {
-            None
-        };
-        audit(&tx, time, "request_authorized", Some(&identity))?;
         tx.commit()?;
-        Ok(Authorization {
-            identity,
-            replacement,
-        })
+        result
     }
 
     /// Administrative operation; revocation takes effect on the next serialized check.
@@ -472,6 +471,82 @@ impl Broker {
 pub struct Authorization {
     pub identity: Identity,
     pub replacement: Option<IssuedCredential>,
+}
+
+fn canonical_request(recipient: &str, operation: &str, context: &[u8], payload: &[u8]) -> Vec<u8> {
+    let mut request = b"ale/request/v1\0".to_vec();
+    append(&mut request, recipient.as_bytes());
+    append(&mut request, operation.as_bytes());
+    append(&mut request, context);
+    append(&mut request, payload);
+    request
+}
+
+fn authorize_tx(
+    tx: &Transaction<'_>,
+    credential: &Credential,
+    nonce: [u8; 32],
+    request: &[u8],
+    signature: &[u8; 64],
+    time: i64,
+) -> Result<Authorization, Error> {
+    let digest = Sha256::digest(credential.as_bytes());
+    let row: Option<(String, String, Vec<u8>, i64)> = tx
+        .query_row(
+            "SELECT c.kind, c.name, i.public_key, c.expires_at FROM credentials c
+             JOIN identities i ON i.kind=c.kind AND i.name=c.name
+             WHERE c.digest=?1 AND c.revoked=0 AND c.expires_at>?2 AND i.revoked=0",
+            params![digest.as_slice(), time],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let parsed = row.and_then(|(kind, name, key, expires)| {
+        let kind = match kind.as_str() {
+            "node" => Kind::Node,
+            "agent" => Kind::Agent,
+            _ => return None,
+        };
+        let key = VerifyingKey::from_bytes(&<[u8; 32]>::try_from(key.as_slice()).ok()?).ok()?;
+        Some((Identity { kind, name }, key, expires))
+    });
+    let Some((identity, key, expires_at)) = parsed else {
+        audit(tx, time, "request_rejected", None)?;
+        return Err(Error::Rejected);
+    };
+    if key
+        .verify_strict(
+            &request_message(credential, &nonce, request),
+            &Signature::from_bytes(signature),
+        )
+        .is_err()
+    {
+        audit(tx, time, "request_rejected", Some(&identity))?;
+        return Err(Error::Rejected);
+    }
+    let inserted = tx.execute(
+        "INSERT OR IGNORE INTO used_nonces(digest, nonce) VALUES (?1, ?2)",
+        params![digest.as_slice(), nonce.as_slice()],
+    )?;
+    if inserted == 0 {
+        audit(tx, time, "replay_rejected", Some(&identity))?;
+        return Err(Error::Rejected);
+    }
+    let replacement = if expires_at - time <= ROTATE_BEFORE {
+        tx.execute(
+            "UPDATE credentials SET revoked=1 WHERE digest=?1",
+            params![digest.as_slice()],
+        )?;
+        let replacement = issue(tx, &identity, time)?;
+        audit(tx, time, "credential_rotated", Some(&identity))?;
+        Some(replacement)
+    } else {
+        None
+    };
+    audit(tx, time, "request_authorized", Some(&identity))?;
+    Ok(Authorization {
+        identity,
+        replacement,
+    })
 }
 
 #[cfg(test)]

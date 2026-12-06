@@ -168,6 +168,51 @@ fn request_binding_replay_revocation_and_rotation() {
 }
 
 #[test]
+fn authenticated_revocation_is_atomic_with_nonce_consumption_and_rotation() {
+    let (_dir, mut broker, identity, key) = setup();
+    let issued = login(&mut broker, &identity, &key, START);
+    let credential = &issued.credential;
+    let nonce = [41; 32];
+    let request = canonical_request("zinga", "revoke_credential", &[], &[]);
+    let signature = key
+        .sign(&request_message(credential, &nonce, &request))
+        .to_bytes();
+    let time = issued.expires_at - ROTATE_BEFORE;
+
+    assert_eq!(
+        broker
+            .revoke_authenticated_credential_at(credential, nonce, &signature, time)
+            .unwrap(),
+        identity
+    );
+    assert!(matches!(
+        broker.revoke_authenticated_credential_at(credential, nonce, &signature, time),
+        Err(Error::Rejected)
+    ));
+    let active: i64 = broker
+        .db
+        .query_row(
+            "SELECT count(*) FROM credentials WHERE revoked=0",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(active, 0);
+    let consumed: i64 = broker
+        .db
+        .query_row(
+            "SELECT count(*) FROM used_nonces WHERE digest=?1 AND nonce=?2",
+            params![
+                Sha256::digest(credential.as_bytes()).as_slice(),
+                nonce.as_slice()
+            ],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(consumed, 1);
+}
+
+#[test]
 fn expiration_and_identity_revocation_fail_closed() {
     let (_dir, mut broker, identity, key) = setup();
     let issued = login(&mut broker, &identity, &key, START);
