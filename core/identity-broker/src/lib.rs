@@ -3,7 +3,9 @@
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use rand::{rngs::OsRng, RngCore};
-use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{
+    params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
+};
 use sha2::{Digest, Sha256};
 use std::{
     fmt,
@@ -240,20 +242,9 @@ impl Broker {
     /// Open a broker database in a directory protected by the embedding application.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
         let db = Connection::open(path)?;
-        db.busy_timeout(Duration::from_millis(250))?;
-        let max_pages: i64 =
-            db.query_row(&format!("PRAGMA max_page_count={MAX_DB_PAGES}"), [], |r| {
-                r.get(0)
-            })?;
-        if max_pages > MAX_DB_PAGES {
-            return Err(Error::Database(rusqlite::Error::SqliteFailure(
-                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL),
-                None,
-            )));
-        }
+        Self::configure(&db)?;
         db.execute_batch(
-            "PRAGMA foreign_keys=ON;
-             CREATE TABLE IF NOT EXISTS identities (
+            "CREATE TABLE IF NOT EXISTS identities (
                  kind TEXT NOT NULL, name TEXT NOT NULL, public_key BLOB NOT NULL,
                  revoked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(kind, name));
              CREATE TABLE IF NOT EXISTS challenges (
@@ -277,6 +268,29 @@ impl Broker {
              CREATE INDEX IF NOT EXISTS credentials_expiry ON credentials(expires_at);",
         )?;
         Ok(Self { db })
+    }
+
+    /// Open an existing broker database without creating a database or schema.
+    pub fn open_existing(path: impl AsRef<Path>) -> Result<Self, Error> {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        Self::configure(&db)?;
+        Ok(Self { db })
+    }
+
+    fn configure(db: &Connection) -> Result<(), Error> {
+        db.busy_timeout(Duration::from_millis(250))?;
+        let max_pages: i64 =
+            db.query_row(&format!("PRAGMA max_page_count={MAX_DB_PAGES}"), [], |r| {
+                r.get(0)
+            })?;
+        if max_pages > MAX_DB_PAGES {
+            return Err(Error::Database(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL),
+                None,
+            )));
+        }
+        db.execute_batch("PRAGMA foreign_keys=ON;")?;
+        Ok(())
     }
 
     /// Admission for one wire process, before reading untrusted input.

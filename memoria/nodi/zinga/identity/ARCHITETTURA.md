@@ -86,6 +86,21 @@ database va ristretto all'amministratore autorizzato; il comando non
 autentica l'operatore e non verifica la provenienza della chiave pubblica.
 Autorizzazione e verifica fuori banda della chiave restano indispensabili.
 
+## Revoca amministrativa locale
+
+`zinga-identity-revoke <database> <node|agent> <nome>` usa
+`Broker::revoke_identity` per revocare atomicamente l'identita, tutte le sue
+credenziali e le challenge pendenti, registrando l'evento nell'audit. Tipo e
+nome distinguono identita diverse; un'identita inesistente o gia revocata
+produce un errore e codice non zero. Il database deve gia esistere: il comando
+non crea database o schema. `--help` mostra la sintassi.
+
+Il comando opera direttamente sul database locale, senza ammissione o limiti
+del wire, anche durante il blocco globale. Non e esposto dal protocollo SSH o
+da MCP. Accesso al comando e al database deve essere riservato
+all'amministratore autorizzato: il comando non autentica l'operatore. La
+revoca non interrompe operazioni gia autorizzate o in esecuzione.
+
 ## Persistenza e sicurezza
 
 SQLite conserva chiavi pubbliche, hash SHA-256 delle credenziali casuali,

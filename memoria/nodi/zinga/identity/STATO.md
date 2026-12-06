@@ -1,5 +1,15 @@
 # Stato identity broker
 
+- Implementato `zinga-identity-revoke`: revoca locale tramite
+  `Broker::revoke_identity`, senza rate limit wire e senza creare database
+  inesistenti. Non espone operazioni amministrative via wire o MCP.
+- Verificata la revoca di identita, credenziali e challenge durante il blocco
+  globale su database temporaneo; `cargo fmt`, `cargo fmt --check`, `cargo
+  test` e `cargo clippy --all-targets -- -D warnings` riusciti dalla cartella
+  del broker. Nessuna identita reale revocata; nessun deploy, commit o push.
+- Prossima azione: revisione indipendente prima di qualsiasi uso operativo;
+  restano le dipendenze di protezione e autorizzazione descritte in
+  ARCHITETTURA.md.
 - Implementate protezioni anti-flood nel comando wire: limite globale
   persistente, limite per nodo dopo prova crittografica e anti-replay, blocco
   temporaneo, 16 slot tra processi e timeout I/O. SQLite ha limite di pagine,
