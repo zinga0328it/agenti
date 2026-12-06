@@ -193,6 +193,7 @@ impl Transport for SshTransport {
                     .await
                     .map_err(|_| Error::Unavailable)?;
                 stdin.shutdown().await.map_err(|_| Error::Unavailable)?;
+                drop(stdin);
                 let stdout = child.stdout.take().ok_or(Error::Unavailable)?;
                 let mut result = Vec::new();
                 stdout

@@ -25,3 +25,12 @@
   deploy, merge o push. Il file `AGENTS.md` era gia modificato ed e stato
   lasciato invariato. Pubblicazione e coordinamento con ZINGA restano
   esterni al perimetro di questo incarico.
+
+## Collaudo reale 06/12/2026
+- Trasporto SSH su Yggdrasil verificato.
+- Autenticazione Ed25519 riuscita.
+- Firma e revoca verificate.
+- Timeout risolto chiudendo stdin.
+- Test reale superato in 16.82 secondi.
+- Protezioni anti-flood ancora da implementare.
+- Nessuna integrazione nel MCP di produzione.
