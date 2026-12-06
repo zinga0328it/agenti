@@ -3,14 +3,21 @@ use identity_broker::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    fs::{self, File, OpenOptions, TryLockError},
     io::{Read, Write},
+    path::{Path, PathBuf},
     process::ExitCode,
+    sync::mpsc,
+    time::Duration,
 };
 use zeroize::{Zeroize, Zeroizing};
 
 const MAX_FRAME: usize = 128 * 1024;
 const MAX_REQUEST: usize = 32 * 1024;
 const CHALLENGE_LIFETIME: i64 = 5 * 60;
+const MAX_CONCURRENT: usize = 16;
+const INPUT_TIMEOUT: Duration = Duration::from_secs(10);
+const OUTPUT_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -308,17 +315,88 @@ fn response_frame(broker: &mut Broker, frame: &[u8]) -> Result<Zeroizing<Vec<u8>
     Ok(output)
 }
 
+fn slot_directory(path: &Path) -> Result<PathBuf, ()> {
+    let path = if path.exists() {
+        fs::canonicalize(path).map_err(|_| ())?
+    } else {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        fs::canonicalize(parent)
+            .map_err(|_| ())?
+            .join(path.file_name().ok_or(())?)
+    };
+    let mut name = path.into_os_string();
+    name.push(".slots");
+    Ok(PathBuf::from(name))
+}
+
+fn acquire_slot(path: &Path) -> Result<Option<File>, ()> {
+    let directory = slot_directory(path)?;
+    fs::create_dir_all(&directory).map_err(|_| ())?;
+    for slot in 0..MAX_CONCURRENT {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(directory.join(slot.to_string()))
+            .map_err(|_| ())?;
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::WouldBlock) => continue,
+            Err(TryLockError::Error(_)) => return Err(()),
+        }
+    }
+    Ok(None)
+}
+
+fn write_output(output: Zeroizing<Vec<u8>>) -> Result<(), ()> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .spawn(move || {
+            let result = std::io::stdout().write_all(&output);
+            let _ = sender.send(result);
+        })
+        .map_err(|_| ())?;
+    receiver
+        .recv_timeout(OUTPUT_TIMEOUT)
+        .map_err(|_| ())?
+        .map_err(|_| ())
+}
+
 fn run() -> Result<(), ()> {
-    let mut frame = Zeroizing::new(Vec::new());
-    std::io::stdin()
-        .take((MAX_FRAME + 1) as u64)
-        .read_to_end(&mut frame)
+    let path = PathBuf::from(std::env::var_os("ZINGA_IDENTITY_BROKER_DB").ok_or(())?);
+    let Some(_slot) = acquire_slot(&path)? else {
+        return write_output(Zeroizing::new(b"{\"status\":\"rejected\"}\n".to_vec()));
+    };
+    let mut broker = Broker::open(&path).map_err(|_| ())?;
+    match broker.admit_wire_request() {
+        Ok(()) => {}
+        Err(BrokerError::Rejected) => {
+            return write_output(Zeroizing::new(b"{\"status\":\"rejected\"}\n".to_vec()));
+        }
+        Err(_) => return Err(()),
+    }
+    let (sender, receiver) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .spawn(move || {
+            let mut frame = Zeroizing::new(Vec::new());
+            let result = std::io::stdin()
+                .take((MAX_FRAME + 1) as u64)
+                .read_to_end(&mut frame)
+                .map(|_| frame);
+            let _ = sender.send(result);
+        })
+        .map_err(|_| ())?;
+    let frame = receiver
+        .recv_timeout(INPUT_TIMEOUT)
+        .map_err(|_| ())?
         .map_err(|_| ())?;
 
-    let mut broker =
-        Broker::open(std::env::var_os("ZINGA_IDENTITY_BROKER_DB").ok_or(())?).map_err(|_| ())?;
     let output = response_frame(&mut broker, &frame).map_err(|_| ())?;
-    std::io::stdout().write_all(&output).map_err(|_| ())
+    write_output(output)
 }
 
 fn main() -> ExitCode {
@@ -479,6 +557,14 @@ mod tests {
             frame(r#"{"op":"revoke_identity","identity":{"kind":"agent","name":"ale_test"}}"#);
         assert!(matches!(
             response_frame(&mut broker, &administrative)
+                .map(|wire| serde_json::from_slice::<Response>(&wire).unwrap()),
+            Ok(Response::Rejected)
+        ));
+        let enrollment = frame(
+            r#"{"op":"register","identity":{"kind":"agent","name":"new"},"public_key":"00"}"#,
+        );
+        assert!(matches!(
+            response_frame(&mut broker, &enrollment)
                 .map(|wire| serde_json::from_slice::<Response>(&wire).unwrap()),
             Ok(Response::Rejected)
         ));

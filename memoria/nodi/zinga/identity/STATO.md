@@ -1,5 +1,26 @@
 # Stato identity broker
 
+- Implementate protezioni anti-flood nel comando wire: limite globale
+  persistente, limite per nodo dopo prova crittografica e anti-replay, blocco
+  temporaneo, 16 slot tra processi e timeout I/O. SQLite ha limite di pagine,
+  pulizia dei soli dati scaduti e audit limitato senza segreti; gli errori
+  negano l'accesso. I dettagli e i limiti sono in ARCHITETTURA.md.
+- Test di carico esclusivamente locali su processi e database temporanei,
+  saturazione SQLite, identita falsificate, replay, persistenza, concorrenza,
+  timeout e enrollment. Eseguiti `cargo fmt`, `cargo test`,
+  `cargo clippy --all-targets -- -D warnings` e `cargo fmt --check`.
+  Nessuna modifica a firewall, SSH o systemd; nessun deploy, commit o push.
+- Rimangono necessari revisione indipendente, dimensionamento delle soglie,
+  protezione/monitoraggio dello storage e collaudo del trasporto prima dell'uso
+  operativo; i limiti non impediscono la saturazione a monte del comando SSH.
+- Implementato `zinga-identity-enroll` per registrare localmente nodi e agenti
+  con chiave pubblica Ed25519 grezza in esadecimale; valida gli input prima di
+  aprire il database e usa `Broker::register` senza sovrascrivere identita
+  esistenti o revocate. Il protocollo wire SSH rimane separato.
+- Verificati con database temporanei input invalidi, registrazione, duplicati,
+  revoca e concorrenza; `cargo test`, `cargo fmt --check` e
+  `cargo clippy --all-targets -- -D warnings` riusciti. Nessuna chiave privata
+  letta; nessun intervento sui servizi, deploy, commit o push.
 - Ramo `pc_zinga_identity`; libreria Rust locale, credenziali e chiavi solo
   simulate nei test. Nessun commit, push, deploy o intervento sui servizi live.
 - Implementati challenge e firme per nodi/agenti, credenziali di 12 ore,

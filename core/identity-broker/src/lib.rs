@@ -16,6 +16,12 @@ use zeroize::Zeroizing;
 const LIFETIME: i64 = 12 * 60 * 60;
 const ROTATE_BEFORE: i64 = 60 * 60;
 const CHALLENGE_LIFETIME: i64 = 5 * 60;
+const GLOBAL_LIMIT: i64 = 120;
+const NODE_LIMIT: i64 = 30;
+const RATE_WINDOW: i64 = 60;
+const BLOCK_TIME: i64 = 60;
+const MAX_DB_PAGES: i64 = 16_384;
+const AUDIT_LIMIT: i64 = 1_024;
 
 #[derive(Debug, Error)]
 pub enum Error {
@@ -160,7 +166,56 @@ fn audit(
             identity.map(|i| i.name.as_str())
         ],
     )?;
+    tx.execute(
+        "DELETE FROM audit WHERE id <= (SELECT id FROM audit ORDER BY id DESC LIMIT 1 OFFSET ?1)",
+        [AUDIT_LIMIT],
+    )?;
     Ok(())
+}
+
+fn rate_limit(tx: &Transaction<'_>, scope: &str, time: i64, limit: i64) -> Result<bool, Error> {
+    let row: Option<(i64, i64, i64)> = tx
+        .query_row(
+            "SELECT window_start, count, blocked_until FROM rate_limits WHERE scope=?1",
+            [scope],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let (start, count, blocked) = row.unwrap_or((time, 0, 0));
+    if time < start {
+        return Err(Error::Clock);
+    }
+    if time < blocked {
+        return Ok(false);
+    }
+    let (start, count) = if time - start >= RATE_WINDOW || blocked != 0 {
+        (time, 0)
+    } else {
+        (start, count)
+    };
+    let denied = count >= limit;
+    let blocked_until = if denied {
+        time.checked_add(BLOCK_TIME).ok_or(Error::Clock)?
+    } else {
+        0
+    };
+    tx.execute(
+        "INSERT INTO rate_limits(scope, window_start, count, blocked_until) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(scope) DO UPDATE SET window_start=excluded.window_start,
+             count=excluded.count, blocked_until=excluded.blocked_until",
+        params![scope, start, count + i64::from(!denied), blocked_until],
+    )?;
+    if denied {
+        audit(tx, time, "rate_blocked", None)?;
+    }
+    Ok(!denied)
+}
+
+fn node_rate_limit(tx: &Transaction<'_>, identity: &Identity, time: i64) -> Result<bool, Error> {
+    if identity.kind != Kind::Node {
+        return Ok(true);
+    }
+    rate_limit(tx, &format!("node:{}", identity.name), time, NODE_LIMIT)
 }
 
 fn issue(tx: &Transaction<'_>, identity: &Identity, time: i64) -> Result<IssuedCredential, Error> {
@@ -185,7 +240,17 @@ impl Broker {
     /// Open a broker database in a directory protected by the embedding application.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
         let db = Connection::open(path)?;
-        db.busy_timeout(Duration::from_secs(5))?;
+        db.busy_timeout(Duration::from_millis(250))?;
+        let max_pages: i64 =
+            db.query_row(&format!("PRAGMA max_page_count={MAX_DB_PAGES}"), [], |r| {
+                r.get(0)
+            })?;
+        if max_pages > MAX_DB_PAGES {
+            return Err(Error::Database(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL),
+                None,
+            )));
+        }
         db.execute_batch(
             "PRAGMA foreign_keys=ON;
              CREATE TABLE IF NOT EXISTS identities (
@@ -204,9 +269,49 @@ impl Broker {
                  PRIMARY KEY(digest, nonce), FOREIGN KEY(digest) REFERENCES credentials(digest));
              CREATE TABLE IF NOT EXISTS audit (
                  id INTEGER PRIMARY KEY, at INTEGER NOT NULL, event TEXT NOT NULL,
-                 kind TEXT, name TEXT);",
+                 kind TEXT, name TEXT);
+             CREATE TABLE IF NOT EXISTS rate_limits (
+                 scope TEXT PRIMARY KEY, window_start INTEGER NOT NULL,
+                 count INTEGER NOT NULL, blocked_until INTEGER NOT NULL);
+             CREATE INDEX IF NOT EXISTS challenges_expiry ON challenges(expires_at);
+             CREATE INDEX IF NOT EXISTS credentials_expiry ON credentials(expires_at);",
         )?;
         Ok(Self { db })
+    }
+
+    /// Admission for one wire process, before reading untrusted input.
+    pub fn admit_wire_request(&mut self) -> Result<(), Error> {
+        self.admit_wire_at(now()?)
+    }
+
+    fn admit_wire_at(&mut self, time: i64) -> Result<(), Error> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let allowed = rate_limit(&tx, "global", time, GLOBAL_LIMIT)?;
+        if allowed {
+            tx.execute(
+                "DELETE FROM challenges WHERE nonce IN
+                 (SELECT nonce FROM challenges WHERE expires_at<=?1 LIMIT 128)",
+                [time],
+            )?;
+            tx.execute(
+                "DELETE FROM used_nonces WHERE digest IN
+                 (SELECT digest FROM credentials WHERE expires_at<=?1 LIMIT 128)",
+                [time],
+            )?;
+            tx.execute(
+                "DELETE FROM credentials WHERE digest IN
+                 (SELECT digest FROM credentials WHERE expires_at<=?1 LIMIT 128)",
+                [time],
+            )?;
+        }
+        tx.commit()?;
+        if allowed {
+            Ok(())
+        } else {
+            Err(Error::Rejected)
+        }
     }
 
     /// Administrative operation: caller must authorize enrollment out of band.
@@ -244,7 +349,7 @@ impl Broker {
             |r| r.get(0),
         )?;
         if !exists {
-            audit(&tx, time, "challenge_rejected", Some(identity))?;
+            audit(&tx, time, "challenge_rejected", None)?;
             tx.commit()?;
             return Err(Error::Rejected);
         }
@@ -262,7 +367,7 @@ impl Broker {
                 challenge.expires_at
             ],
         )?;
-        audit(&tx, time, "challenge_issued", Some(identity))?;
+        audit(&tx, time, "challenge_issued", None)?;
         tx.commit()?;
         Ok(challenge)
     }
@@ -303,12 +408,7 @@ impl Broker {
                 .is_ok()
             });
         if !valid {
-            audit(
-                &tx,
-                time,
-                "authentication_rejected",
-                Some(&challenge.identity),
-            )?;
+            audit(&tx, time, "authentication_rejected", None)?;
             tx.commit()?;
             return Err(Error::Rejected);
         }
@@ -316,6 +416,10 @@ impl Broker {
             "DELETE FROM challenges WHERE nonce=?1",
             params![challenge.nonce.as_slice()],
         )?;
+        if !node_rate_limit(&tx, &challenge.identity, time)? {
+            tx.commit()?;
+            return Err(Error::Rejected);
+        }
         let issued = issue(&tx, &challenge.identity, time)?;
         audit(&tx, time, "authenticated", Some(&challenge.identity))?;
         tx.commit()?;
@@ -520,7 +624,7 @@ fn authorize_tx(
         )
         .is_err()
     {
-        audit(tx, time, "request_rejected", Some(&identity))?;
+        audit(tx, time, "request_rejected", None)?;
         return Err(Error::Rejected);
     }
     let inserted = tx.execute(
@@ -528,7 +632,10 @@ fn authorize_tx(
         params![digest.as_slice(), nonce.as_slice()],
     )?;
     if inserted == 0 {
-        audit(tx, time, "replay_rejected", Some(&identity))?;
+        audit(tx, time, "replay_rejected", None)?;
+        return Err(Error::Rejected);
+    }
+    if !node_rate_limit(tx, &identity, time)? {
         return Err(Error::Rejected);
     }
     let replacement = if expires_at - time <= ROTATE_BEFORE {

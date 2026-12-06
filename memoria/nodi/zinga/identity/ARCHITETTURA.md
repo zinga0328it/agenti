@@ -62,16 +62,82 @@ significa autorizzazione della presidenza o permesso di eseguire un incarico.
   Le verifiche successive al commit rifiutano subito la credenziale o identita;
   la revoca non annulla operazioni gia autorizzate o in esecuzione.
 
+## Registrazione amministrativa locale
+
+`zinga-identity-enroll <database> <node|agent> <nome> <chiave-pubblica-hex>`
+registra una sola identita tramite `Broker::register`. La chiave e fornita
+come 64 caratteri esadecimali rappresentanti i 32 byte pubblici Ed25519 grezzi,
+non un file o una chiave nel formato OpenSSH. Il comando non legge chiavi
+private. Il nome deve contenere 1-64 caratteri ASCII alfanumerici, `_` o `-`.
+Tipo, nome, codifica e chiave (incluso il rifiuto di chiavi deboli) sono
+verificati prima di aprire il database. `--help` mostra la sintassi.
+
+Il database e un percorso esplicito, non una variabile implicita: puo essere
+creato se assente, nella directory protetta predisposta dall'amministratore.
+Per registrare nel database del broker wire occorre scegliere esplicitamente
+lo stesso percorso. La registrazione e l'audit sono atomici; una identita
+esistente, anche revocata, non viene sovrascritta o riattivata, anche in caso
+di esecuzioni concorrenti. Nodi e agenti con lo stesso nome sono distinti.
+Successo e errori sono segnalati rispettivamente con codice zero o non zero.
+
+Questo comando e locale e separato da `zinga-identity-v1`: non aggiunge
+operazioni amministrative al protocollo SSH. L'accesso al comando e al
+database va ristretto all'amministratore autorizzato; il comando non
+autentica l'operatore e non verifica la provenienza della chiave pubblica.
+Autorizzazione e verifica fuori banda della chiave restano indispensabili.
+
 ## Persistenza e sicurezza
 
 SQLite conserva chiavi pubbliche, hash SHA-256 delle credenziali casuali,
 challenge, nonce consumati, scadenze, revoche e audit strutturato. L'audit
-contiene solo evento, tempo e identita validata, mai firme, credenziali o
-payload. Le transazioni `IMMEDIATE` serializzano autenticazione, replay,
+contiene solo evento, tempo e, dove verificata, identita, mai firme,
+credenziali o payload. Le transazioni `IMMEDIATE` serializzano autenticazione, replay,
 rotazione e revoca anche tra connessioni; errori DB negano l'operazione.
 Ed25519 e SHA-256 usano `ed25519-dalek` e `sha2`; la casualita proviene dal
 sistema operativo, la credenziale viene azzerata alla distruzione e il suo
 `Debug` e redatto.
+
+## Anti-flood del comando wire
+
+- Prima di leggere stdin ogni processo acquisisce uno dei 16 lock esclusivi
+  nei file `<database>.slots/0..15`, rilasciati dal sistema anche alla morte
+  del processo. Se tutti occupati, risponde `rejected`; un frame incompleto
+  viene interrotto dopo 10 secondi; anche l'invio della risposta ha un timeout
+  di 10 secondi. Il limite include lettura e gestione della risposta, non i
+  processi SSH creati prima del comando.
+- L'ammissione globale usa SQLite con transazione `IMMEDIATE`: massimo 120
+  avvii ammessi in una finestra di 60 secondi, poi blocco di 60 secondi.
+  Comprende input invalidi e identita non autenticate. Il blocco e condiviso
+  dai processi e non viene prolungato dai tentativi durante il blocco.
+- Per ogni identita `Node` registrata e non revocata sono ammessi 30
+  autenticazioni o richieste firmate nuove in 60 secondi, poi blocco di 60
+  secondi. Il conteggio avviene solo dopo verifica della firma e, per le
+  richieste, dopo il controllo anti-replay; challenge, firme false e replay
+  non bloccano un nodo impersonato. Gli agenti non hanno un limite individuale:
+  l'architettura non associa ancora agenti a nodi autenticati. La challenge
+  consumata o il nonce di una richiesta firmata oltre il limite non sono
+  riutilizzabili. Un blocco globale puo negare servizio anche ai nodi legittimi.
+- Lo stato dei limiti e persistente, con una sola riga globale e righe solo
+  per nodi realmente autenticati. L'audit conserva al massimo gli ultimi 1024
+  eventi, senza dati della richiesta; gli eventi wire non attribuiscono
+  identita dichiarate ma non provate. Il primo superamento produce un evento
+  anonimo, non uno per ogni rifiuto.
+  Non e un archivio di audit durevole o anti-manomissione.
+- Ogni apertura limita SQLite a 16384 pagine; database gia piu grandi e
+  errori di scrittura, lock, clock o storage negano l'accesso. Il timeout di
+  attesa del lock SQLite e 250 ms. A ogni ammissione si eliminano a lotti
+  challenge e credenziali scadute e i nonce delle sole credenziali scadute,
+  mai i nonce ancora necessari alla protezione anti-replay. Il limite riguarda
+  il database principale, non sostituisce quota e monitoraggio del filesystem
+  per journal, file temporanei, backup e spazio disponibile.
+
+Tutti i processi devono usare lo stesso database e la stessa directory
+protetta; percorsi hard link diversi o sostituzione/rimozione dei file di lock
+non sono supportati. Il comando usa il percorso canonico quando possibile;
+directory e lock devono essere accessibili solo all'utenza fidata. Le API
+Rust locali sono un confine amministrativo e non applicano l'ammissione
+globale o i lock del comando: un altro trasporto deve applicare controlli
+equivalenti. Le soglie sono fisse, non dimensionate per produzione.
 
 L'applicazione ospitante e il confine di fiducia: deve proteggere processo,
 database e directory (inclusi journal/backup), chiavi private e trasporto
@@ -79,10 +145,8 @@ autenticato e cifrato, e impedire ai chiamanti non privilegiati di accedere
 alle API amministrative o al database. Il clock di sistema deve essere
 affidabile e non arretrare: non esiste protezione contro rollback dell'orologio
 o ripristino di vecchi backup SQLite, che possono riabilitare credenziali o
-nonce. Non e presente audit anti-manomissione. I record crescono senza
-retention automatica; sono necessari limiti, rate limiting, gestione storage,
-monitoraggio e una politica di pulizia sicura prima di un uso operativo.
-Le API non limitano la dimensione delle richieste. Questi aspetti, la gestione
+nonce e ripristinare vecchi limiti. Le API Rust non limitano la dimensione
+delle richieste. La gestione storage, il monitoraggio, questi aspetti, la gestione
 del provisioning e del canale ALE richiedono progettazione e audit separati:
 non collegare il prototipo alla produzione. Le prove del comando sono
 interoperabilita simulate con il formato wire ALE; non attestano un account

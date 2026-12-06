@@ -424,3 +424,227 @@ fn public_ale_interface_and_rotation_race() {
         3
     );
 }
+
+#[test]
+fn global_limit_survives_reopen_blocks_and_recovers() {
+    let (dir, mut broker, _, _) = setup();
+    for _ in 0..GLOBAL_LIMIT {
+        broker.admit_wire_at(START).unwrap();
+    }
+    drop(broker);
+    let mut broker = Broker::open(dir.path().join("broker.sqlite")).unwrap();
+    assert!(matches!(broker.admit_wire_at(START), Err(Error::Rejected)));
+    assert!(matches!(
+        broker.admit_wire_at(START + BLOCK_TIME - 1),
+        Err(Error::Rejected)
+    ));
+    broker.admit_wire_at(START + BLOCK_TIME).unwrap();
+    assert!(matches!(broker.admit_wire_at(START - 1), Err(Error::Clock)));
+}
+
+#[test]
+fn trusted_node_limit_requires_fresh_valid_proof_and_is_persistent() {
+    let (dir, mut broker, _, _) = setup();
+    let node = Identity::new(Kind::Node, "node").unwrap();
+    let key = SigningKey::from_bytes(&[44; 32]);
+    let attacker = SigningKey::from_bytes(&[45; 32]);
+    broker
+        .register(&node, key.verifying_key().to_bytes())
+        .unwrap();
+    let issued = login(&mut broker, &node, &key, START);
+    let cred = &issued.credential;
+    for i in 0..40 {
+        let nonce = [i; 32];
+        let sig = attacker
+            .sign(&request_message(cred, &nonce, b"x"))
+            .to_bytes();
+        assert!(matches!(
+            broker.authorize_at(cred, nonce, b"x", &sig, START),
+            Err(Error::Rejected)
+        ));
+    }
+    for i in 0..(NODE_LIMIT - 1) {
+        request(&mut broker, cred, &key, [i as u8; 32], b"x", START).unwrap();
+    }
+    assert!(matches!(
+        request(&mut broker, cred, &key, [0; 32], b"x", START),
+        Err(Error::Rejected)
+    ));
+    let blocked: i64 = broker
+        .db
+        .query_row(
+            "SELECT blocked_until FROM rate_limits WHERE scope='node:node'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(blocked, 0);
+    drop(broker);
+    let mut broker = Broker::open(dir.path().join("broker.sqlite")).unwrap();
+    assert!(matches!(
+        request(&mut broker, cred, &key, [100; 32], b"x", START),
+        Err(Error::Rejected)
+    ));
+    assert!(matches!(
+        request(
+            &mut broker,
+            cred,
+            &key,
+            [101; 32],
+            b"x",
+            START + BLOCK_TIME - 1
+        ),
+        Err(Error::Rejected)
+    ));
+    request(&mut broker, cred, &key, [102; 32], b"x", START + BLOCK_TIME).unwrap();
+}
+
+#[test]
+fn spoofed_challenges_do_not_limit_a_trusted_node() {
+    let (_dir, mut broker, _, _) = setup();
+    let node = Identity::new(Kind::Node, "node").unwrap();
+    let key = SigningKey::from_bytes(&[46; 32]);
+    broker
+        .register(&node, key.verifying_key().to_bytes())
+        .unwrap();
+    for _ in 0..NODE_LIMIT + 1 {
+        broker.challenge_at(&node, START).unwrap();
+    }
+    let rows: i64 = broker
+        .db
+        .query_row(
+            "SELECT count(*) FROM rate_limits WHERE scope='node:node'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 0);
+    login(&mut broker, &node, &key, START);
+}
+
+#[test]
+fn concurrent_global_admission_never_exceeds_limit() {
+    let (dir, mut broker, _, _) = setup();
+    for _ in 0..GLOBAL_LIMIT - 10 {
+        broker.admit_wire_at(START).unwrap();
+    }
+    drop(broker);
+    let path = dir.path().join("broker.sqlite");
+    let barrier = Arc::new(Barrier::new(24));
+    let handles: Vec<_> = (0..24)
+        .map(|_| {
+            let mut broker = Broker::open(&path).unwrap();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                broker.admit_wire_at(START)
+            })
+        })
+        .collect();
+    let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 10);
+    assert!(
+        results
+            .iter()
+            .filter(|r| matches!(r, Err(Error::Rejected)))
+            .count()
+            > 0
+    );
+    let broker = Broker::open(path).unwrap();
+    let count: i64 = broker
+        .db
+        .query_row(
+            "SELECT count FROM rate_limits WHERE scope='global'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, GLOBAL_LIMIT);
+}
+
+#[test]
+fn cleanup_retains_live_replay_state_and_audit_is_bounded() {
+    let (_dir, mut broker, identity, key) = setup();
+    let issued = login(&mut broker, &identity, &key, START);
+    request(&mut broker, &issued.credential, &key, [7; 32], b"x", START).unwrap();
+    let expired = broker.challenge_at(&identity, START).unwrap();
+    broker.admit_wire_at(START + CHALLENGE_LIFETIME).unwrap();
+    assert!(matches!(
+        request(
+            &mut broker,
+            &issued.credential,
+            &key,
+            [7; 32],
+            b"x",
+            START + CHALLENGE_LIFETIME
+        ),
+        Err(Error::Rejected)
+    ));
+    let count: i64 = broker
+        .db
+        .query_row(
+            "SELECT count(*) FROM challenges WHERE nonce=?1",
+            [expired.nonce.as_slice()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+    let tx = broker.db.transaction().unwrap();
+    for _ in 0..AUDIT_LIMIT + 50 {
+        audit(&tx, START, "request_rejected", None).unwrap();
+    }
+    tx.commit().unwrap();
+    let count: i64 = broker
+        .db
+        .query_row("SELECT count(*) FROM audit", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, AUDIT_LIMIT);
+    broker.admit_wire_at(START + LIFETIME).unwrap();
+    let count: i64 = broker
+        .db
+        .query_row("SELECT count(*) FROM used_nonces", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn admission_errors_fail_closed() {
+    let (_dir, mut broker, _, _) = setup();
+    broker.db.execute_batch("DROP TABLE rate_limits").unwrap();
+    assert!(matches!(
+        broker.admit_wire_at(START),
+        Err(Error::Database(_))
+    ));
+}
+
+#[test]
+fn sqlite_full_denies_admission() {
+    let (_dir, mut broker, _, _) = setup();
+    broker
+        .db
+        .execute_batch(
+            "CREATE TABLE pressure(data BLOB);
+         CREATE TRIGGER pressure_on_admission BEFORE INSERT ON rate_limits
+         BEGIN INSERT INTO pressure VALUES (zeroblob(1048576)); END;",
+        )
+        .unwrap();
+    let pages: i64 = broker
+        .db
+        .query_row("PRAGMA page_count", [], |r| r.get(0))
+        .unwrap();
+    broker
+        .db
+        .query_row(&format!("PRAGMA max_page_count={pages}"), [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap();
+    assert!(matches!(
+        broker.admit_wire_at(START),
+        Err(Error::Database(_))
+    ));
+    let count: i64 = broker
+        .db
+        .query_row("SELECT count(*) FROM rate_limits", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+}
