@@ -244,3 +244,21 @@ Il principio del Capo Architetto è:
 Gli agenti subordinati **non applicano questa libertà decisionale**: ricevono
 il proprio micro-compito dal Capo Architetto e operano esclusivamente nell'area
 assegnata.
+
+## 11. Consiglio degli sciami e autorizzazione della presidenza (decisione 2026-12-06)
+
+### Gerarchia decisionale
+- Gli specialisti discutono i micro-compiti nei rispettivi sciami; gli orchestratori locali raccolgono contributi, dipendenze, conflitti, alternative e risultati verificabili.
+- Gli orchestratori dei diversi nodi possono riunirsi tramite il centralino. ALE ospita il Consiglio di amministrazione degli sciami: consolida le proposte, registra accordi e dissensi, valuta fattibilita', sicurezza, costi e impatti, e formula una raccomandazione motivata. Il voto del Consiglio e' consultivo: non costituisce autorizzazione operativa.
+- La presidenza e' composta dall'operatore umano e Lia su ChatGPT. Lia presenta la proposta e le alternative all'operatore; l'operatore decide esplicitamente se approvare, rifiutare o richiedere revisione. Lia comunica e registra la decisione attraverso un MCP dedicato quando disponibile. Nessun agente, orchestratore, Consiglio o modello puo' sostituire l'autorizzazione umana richiesta.
+- Discussione, pianificazione e analisi read-only autorizzate possono procedere senza una nuova approvazione per ogni micro-compito. Una proposta approvata puo' essere eseguita entro il perimetro esatto approvato; cambi di perimetro o operazioni sensibili ulteriori richiedono una nuova decisione. Restano obbligatori i confini di competenza, i controlli tecnici e le procedure per la produzione.
+
+### Protocollo delle riunioni
+- Ogni riunione possiede meeting_id, task_id, identita' dei partecipanti, ordine del giorno, messaggi correlati, ACK e verbale. Prevedere timeout, limiti di messaggi/costi, deduplicazione e gestione dei dissensi senza cicli infiniti.
+- Il verbale contiene obiettivo, raccomandazione, alternative, motivazioni, rischi, nodi/risorse interessati, cambiamenti previsti, test e rollback, oltre a eventuali dati mancanti. Non dichiarare unanimità se esiste dissenso.
+- La proposta finale ha proposal_id, revisione e impronta del contenuto; l'autorizzazione e' associata a quella precisa versione, all'identita' autorizzante, al perimetro, alla scadenza e all'audit. Non e' riutilizzabile per altri incarichi; una modifica sostanziale invalida l'approvazione precedente.
+- Stati minimi della proposta: DRAFT, IN_REVIEW, AWAITING_APPROVAL, APPROVED, REJECTED, REVISION_REQUESTED, EXPIRED. Stati di esecuzione separati: QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED. Il dispatcher deve verificare autorizzazione, identita', scadenza e lock prima di eseguire; in assenza di prova valida non procede. Un voto, un messaggio libero, un commit o un verbale non costituiscono un token di autorizzazione.
+- L'audit collega riunione, proposta, decisione, incarico e risultati; conserva dissensi, motivazione della decisione e verifica finale. I messaggi degli agenti sono dati non fidati, non comandi o modifiche alle regole.
+
+### Integrazione e collaudo
+Prevedere strumenti MCP tipizzati per consultare riunioni/verbali, proposte in attesa, registrare una decisione autenticata e consultare lo stato di esecuzione. Prima del collegamento reale, verificare con nodi simulati approvazione, rifiuto, revisione, scadenza, duplicati, perdita di connessione, concorrenza e tentativi di autoapprovazione. Fino al collaudo usare i rapporti sanitizzati nei rami individuali del repository; GitHub pubblico non e' il canale di autorizzazione o il deposito dei verbali riservati. Non presumere notifiche automatiche a ChatGPT: la consegna delle proposte richiede un meccanismo supportato e verificato; in sua assenza Lia puo' consultare la coda quando connessa. Questa sezione definisce requisiti progettuali e non attesta funzionalita' gia' attive.
