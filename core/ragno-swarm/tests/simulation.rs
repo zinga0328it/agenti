@@ -2,6 +2,7 @@ use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
 use ragno_swarm::{
     identity::{Client, Error as IdentityError, Transport},
     inventory::AGENTS,
+    worker::{Worker, MAX_MESSAGE_BYTES},
     Adapter, Assignment, Error,
 };
 use serde_json::{json, Value};
@@ -29,6 +30,9 @@ struct State {
     expired_challenge: bool,
     expired_credential: bool,
     malformed: bool,
+    revocations: usize,
+    reject_revoke: bool,
+    revoked: bool,
 }
 
 #[derive(Clone)]
@@ -106,6 +110,7 @@ impl Transport for Broker {
                         .verify_strict(&msg, &Signature::from_bytes(&bytes(&request["signature"])))
                         .unwrap();
                     state.challenge_used = true;
+                    state.revoked = false;
                     let expires = if state.expired_credential {
                         now() - 1
                     } else {
@@ -114,6 +119,7 @@ impl Transport for Broker {
                     json!({"status":"issued", "credential":state.credential, "expires_at":expires})
                 }
                 "authorize" => {
+                    assert!(!state.revoked);
                     assert_eq!(request["credential"], state.credential);
                     assert!(state
                         .nonces
@@ -150,6 +156,32 @@ impl Transport for Broker {
                         json!({"status":"authorized", "identity":identity, "replacement":replacement})
                     }
                 }
+                "revoke" => {
+                    assert!(!state.revoked);
+                    assert_eq!(request["credential"], state.credential);
+                    assert!(state
+                        .nonces
+                        .insert(request["nonce"].as_str().unwrap().to_owned()));
+                    let mut canonical = b"ale/request/v1\0".to_vec();
+                    for field in [b"zinga".as_slice(), b"revoke_credential", b"", b""] {
+                        append(&mut canonical, field);
+                    }
+                    let mut msg = b"identity-broker/request/v1\0".to_vec();
+                    msg.extend_from_slice(&Sha256::digest(bytes::<32>(&request["credential"])));
+                    msg.extend_from_slice(&bytes::<32>(&request["nonce"]));
+                    msg.extend_from_slice(&Sha256::digest(&canonical));
+                    state
+                        .key
+                        .verify_strict(&msg, &Signature::from_bytes(&bytes(&request["signature"])))
+                        .unwrap();
+                    if state.reject_revoke {
+                        json!({"status":"rejected"})
+                    } else {
+                        state.revocations += 1;
+                        state.revoked = true;
+                        json!({"status":"revoked"})
+                    }
+                }
                 _ => panic!("operazione inattesa"),
             };
             let mut data = serde_json::to_vec(&response).unwrap();
@@ -176,9 +208,99 @@ fn setup() -> (Broker, Adapter<Broker>) {
         expired_challenge: false,
         expired_credential: false,
         malformed: false,
+        revocations: 0,
+        reject_revoke: false,
+        revoked: false,
     })));
     let client = Client::new(broker.clone(), key, Duration::from_millis(100)).unwrap();
     (broker, Adapter::new(client))
+}
+
+#[tokio::test]
+async fn worker_revokes_rotated_credential_and_rejects_duplicate() {
+    let (broker, adapter) = setup();
+    let task = assignment("worker-1");
+    {
+        let mut state = broker.0.lock().unwrap();
+        state.expected = Some(expected_request(&task));
+        state.rotate = true;
+    }
+    let mut worker = Worker::new(adapter);
+    let frame = serde_json::to_vec(&task).unwrap();
+    let report = worker.handle(&frame).await;
+    assert_eq!(report.id.as_deref(), Some("worker-1"));
+    assert_eq!(report.status, "simulated");
+    assert_eq!(report.revocation, "revoked");
+    assert_eq!(broker.0.lock().unwrap().revocations, 1);
+    let duplicate = worker.handle(&frame).await;
+    assert_eq!(duplicate.error, Some("duplicate"));
+    assert_eq!(broker.0.lock().unwrap().revocations, 1);
+}
+
+#[tokio::test]
+async fn worker_fails_closed_on_broker_errors_and_invalid_input() {
+    let (broker, adapter) = setup();
+    let mut worker = Worker::new(adapter);
+    let task = assignment("worker-2");
+    broker.0.lock().unwrap().expected = Some(expected_request(&task));
+    broker.0.lock().unwrap().reject_revoke = true;
+    let frame = serde_json::to_vec(&task).unwrap();
+    let report = worker.handle(&frame).await;
+    assert_eq!(report.error, Some("revocation_failed"));
+    assert_eq!(report.revocation, "unknown");
+    assert_eq!(worker.handle(&frame).await.error, Some("duplicate"));
+    assert_eq!(
+        worker
+            .handle(&vec![b'a'; MAX_MESSAGE_BYTES + 1])
+            .await
+            .error,
+        Some("message_too_large")
+    );
+    assert_eq!(
+        worker
+            .handle(br#"{"id":"x","agent":"apache2","description":"x","command":"sh"}"#)
+            .await
+            .error,
+        Some("invalid_json")
+    );
+    let unknown = br#"{"id":"valid","agent":"unknown","description":"x"}"#;
+    let report = worker.handle(unknown).await;
+    assert_eq!(report.id.as_deref(), Some("valid"));
+    assert_eq!(report.error, Some("unknown_agent"));
+}
+
+#[tokio::test]
+async fn worker_reports_uncertain_authorization_and_never_retries() {
+    let (broker, adapter) = setup();
+    let mut worker = Worker::new(adapter);
+    let task = assignment("worker-3");
+    broker.0.lock().unwrap().expected = Some(expected_request(&task));
+    broker.0.lock().unwrap().lose_response = true;
+    let frame = serde_json::to_vec(&task).unwrap();
+    let report = worker.handle(&frame).await;
+    assert_eq!(report.error, Some("simulation_and_revocation_failed"));
+    assert_eq!(report.revocation, "unknown");
+    assert_eq!(worker.handle(&frame).await.error, Some("duplicate"));
+    assert_eq!(broker.0.lock().unwrap().revocations, 0);
+}
+
+#[tokio::test]
+async fn worker_revokes_after_explicit_authorization_rejection() {
+    let (broker, adapter) = setup();
+    let task = assignment("worker-rejected");
+    {
+        let mut state = broker.0.lock().unwrap();
+        state.expected = Some(expected_request(&task));
+        state.reject = true;
+    }
+    let mut worker = Worker::new(adapter);
+    let frame = serde_json::to_vec(&task).unwrap();
+    let report = worker.handle(&frame).await;
+    assert_eq!(report.id.as_deref(), Some("worker-rejected"));
+    assert_eq!(report.error, Some("simulation_failed"));
+    assert_eq!(report.revocation, "revoked");
+    assert_eq!(broker.0.lock().unwrap().revocations, 1);
+    assert_eq!(worker.handle(&frame).await.error, Some("duplicate"));
 }
 
 fn assignment(id: &str) -> Assignment {
@@ -234,6 +356,7 @@ async fn rejection_or_lost_response_invalidates_credential_and_never_records() {
             adapter.simulate(task).await,
             Err(Error::Identity(IdentityError::Rejected))
         ));
+        assert_eq!(broker.0.lock().unwrap().nonces.len(), 1);
     }
 }
 

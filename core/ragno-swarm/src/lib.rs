@@ -2,9 +2,10 @@
 
 pub mod identity;
 pub mod inventory;
+pub mod worker;
 
 use identity::{canonical_request, Client, Error as IdentityError, Transport};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use thiserror::Error;
 
@@ -20,12 +21,33 @@ pub enum Error {
     Identity(#[from] IdentityError),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Assignment {
     pub id: String,
     pub agent: String,
     pub description: String,
+}
+
+impl Assignment {
+    pub fn valid_id(&self) -> bool {
+        !self.id.is_empty()
+            && self.id.len() <= 64
+            && self
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    }
+
+    pub fn validate(&self) -> Result<(), Error> {
+        if !self.valid_id() || self.description.trim().is_empty() || self.description.len() > 4096 {
+            return Err(Error::Invalid);
+        }
+        if !inventory::AGENTS.iter().any(|a| a.name == self.agent) {
+            return Err(Error::UnknownAgent);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,25 +74,17 @@ impl<T: Transport> Adapter<T> {
         Ok(())
     }
 
+    pub async fn revoke(&mut self) -> Result<(), Error> {
+        self.identity.revoke().await?;
+        Ok(())
+    }
+
     pub fn result(&self, id: &str) -> Option<&SimulatedResult> {
         self.results.get(id)
     }
 
     pub async fn simulate(&mut self, assignment: Assignment) -> Result<SimulatedResult, Error> {
-        if assignment.id.is_empty()
-            || assignment.id.len() > 64
-            || !assignment
-                .id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-            || assignment.description.trim().is_empty()
-            || assignment.description.len() > 4096
-        {
-            return Err(Error::Invalid);
-        }
-        if !inventory::AGENTS.iter().any(|a| a.name == assignment.agent) {
-            return Err(Error::UnknownAgent);
-        }
+        assignment.validate()?;
         if self.results.contains_key(&assignment.id) {
             return Err(Error::Duplicate);
         }

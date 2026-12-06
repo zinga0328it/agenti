@@ -177,6 +177,11 @@ enum Request<'a> {
         request: &'a str,
         signature: &'a str,
     },
+    Revoke {
+        credential: &'a str,
+        nonce: &'a str,
+        signature: &'a str,
+    },
 }
 
 #[derive(Deserialize)]
@@ -203,6 +208,7 @@ enum Response {
         replacement: Option<Replacement>,
     },
     Rejected,
+    Revoked,
 }
 
 struct Credential {
@@ -210,11 +216,17 @@ struct Credential {
     expires_at: i64,
 }
 
+enum Authorization {
+    Granted(Option<Credential>),
+    Rejected,
+}
+
 pub struct Client<T> {
     transport: T,
     key: SigningKey,
     identity: Identity,
     credential: Option<Credential>,
+    revocation_only: bool,
     timeout: Duration,
 }
 
@@ -232,6 +244,7 @@ impl<T: Transport> Client<T> {
                 name: "ragno".into(),
             },
             credential: None,
+            revocation_only: false,
             timeout,
         })
     }
@@ -258,6 +271,7 @@ impl<T: Transport> Client<T> {
 
     pub async fn authenticate(&mut self) -> Result<(), Error> {
         self.credential = None;
+        self.revocation_only = false;
         let (nonce, expires_at) = match self
             .exchange(&Request::Challenge {
                 identity: &self.identity,
@@ -302,12 +316,20 @@ impl<T: Transport> Client<T> {
     }
 
     pub(crate) async fn authorize(&mut self, request: &[u8]) -> Result<(), Error> {
+        if self.revocation_only {
+            return Err(Error::Rejected);
+        }
         let credential = self.credential.take().ok_or(Error::Rejected)?;
         let result = self.authorize_inner(&credential, request).await;
         match result {
-            Ok(replacement) => {
+            Ok(Authorization::Granted(replacement)) => {
                 self.credential = Some(replacement.unwrap_or(credential));
                 Ok(())
+            }
+            Ok(Authorization::Rejected) => {
+                self.credential = Some(credential);
+                self.revocation_only = true;
+                Err(Error::Rejected)
             }
             Err(error) => Err(error),
         }
@@ -317,7 +339,7 @@ impl<T: Transport> Client<T> {
         &self,
         credential: &Credential,
         request: &[u8],
-    ) -> Result<Option<Credential>, Error> {
+    ) -> Result<Authorization, Error> {
         valid_expiry(credential.expires_at, LIFETIME)?;
         if request.len() > MAX_REQUEST {
             return Err(Error::Invalid);
@@ -348,7 +370,38 @@ impl<T: Transport> Client<T> {
                 replacement,
             } if identity == self.identity => replacement
                 .map(|r| credential_from(r.credential, r.expires_at))
-                .transpose(),
+                .transpose()
+                .map(Authorization::Granted),
+            Response::Rejected => Ok(Authorization::Rejected),
+            _ => Err(Error::Protocol),
+        }
+    }
+
+    /// Dopo un errore l'esito remoto e incerto; non ripetere automaticamente.
+    pub async fn revoke(&mut self) -> Result<(), Error> {
+        let credential = self.credential.take().ok_or(Error::Rejected)?;
+        valid_expiry(credential.expires_at, LIFETIME)?;
+        let request = canonical_request("zinga", "revoke_credential", b"", b"")?;
+        let mut nonce = [0u8; 32];
+        OsRng
+            .try_fill_bytes(&mut nonce)
+            .map_err(|_| Error::System)?;
+        let mut message = b"identity-broker/request/v1\0".to_vec();
+        message.extend_from_slice(&Sha256::digest(credential.bytes.as_ref()));
+        message.extend_from_slice(&nonce);
+        message.extend_from_slice(&Sha256::digest(&request));
+        let signature = hex::encode(self.key.sign(&message).to_bytes());
+        let credential_hex = Zeroizing::new(hex::encode(credential.bytes.as_ref()));
+        let nonce_hex = hex::encode(nonce);
+        match self
+            .exchange(&Request::Revoke {
+                credential: &credential_hex,
+                nonce: &nonce_hex,
+                signature: &signature,
+            })
+            .await?
+        {
+            Response::Revoked => Ok(()),
             Response::Rejected => Err(Error::Rejected),
             _ => Err(Error::Protocol),
         }

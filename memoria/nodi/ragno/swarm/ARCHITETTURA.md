@@ -20,3 +20,12 @@ core/ragno-swarm, con inventario dei 15 agenti,
 incarichi simulati e client ZINGA.
 Nessuna esecuzione reale degli incarichi.
 Autenticazione reale ancora da collaudare.
+
+## Worker simulato 06/12/2026
+Il worker in `core/ragno-swarm` riceve incarichi JSON a righe su stdin,
+limita messaggi e tempi, verifica il catalogo e usa il client ZINGA con
+revoca firmata. Il risultato e un rapporto JSON; nessun agente viene
+avviato. Gli ID sono deduplicati solo nella memoria del processo.
+In caso di errore di comunicazione la revoca remota puo restare incerta;
+l'autenticazione non sostituisce autorizzazioni e lock. Progetto non
+collaudato con un broker ZINGA reale.
