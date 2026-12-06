@@ -16,6 +16,7 @@ pub mod identity;
 pub mod locking;
 pub mod mcp;
 pub mod registry;
+pub mod zinga;
 
 pub use audit::Audit;
 pub use broker::Broker;
