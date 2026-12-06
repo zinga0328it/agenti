@@ -1,0 +1,58 @@
+# ALE Swarm
+
+Core Rust per il registro dei nodi, i progetti, gli agenti, i job, i
+messaggi, i lock, le credenziali e l'audit. SQLite e il solo storage; il
+server MCP di Lia usa il trasporto standard stdio e non apre porte di rete.
+
+## Server MCP di Lia
+
+Avvio diretto per test o configurazione in un host MCP:
+
+```bash
+cd core/swarm
+cargo run -- mcp --db /percorso/locale/swarm.db
+```
+
+Il processo usa stdin/stdout come canale MCP; `stdout` contiene solo messaggi
+JSON-RPC. Se `--db` e omesso usa `SWARM_DB_PATH`, oppure `./swarm.db`.
+L'host MCP deve avviare questo comando come server stdio per Lia.
+
+Espone 15 tool a schema chiuso per registrare/elencare nodi e agenti,
+creare/elencare progetti, creare e far avanzare job, e accodare/ricevere/
+confermare messaggi tra nodi registrati. I ruoli dei nodi e i tipi messaggio
+sono allowlist; le transizioni dei job sono verificate dal core Rust.
+Messaggi e job sono record di coordinamento: creare o avviare un job non
+esegue task. Non sono esposti shell, comandi arbitrari, accesso generico al
+filesystem, credenziali, operazioni di sistema, endpoint HTTP o deploy.
+
+## Correzioni al core
+
+- I job richiedono agenti esistenti; i messaggi richiedono mittente e
+  destinatario registrati e hanno ACK/fallimento validi solo dallo stato
+  accodato.
+- Le transizioni job restano condizionate allo stato precedente; i lock
+  rifiutano TTL non positivi e rilascio da proprietari diversi o ripetuti.
+- Una credenziale revocata/non esistente non puo essere revocata di nuovo;
+  la rotazione resta atomica.
+- Le query audit accettano solo limiti da 1 a 1000, evitando che un limite
+  negativo SQLite venga interpretato come lettura senza limite.
+
+## Verifiche locali
+
+Comandi eseguiti il 2026-12-06:
+
+| Comando | Esito |
+|---|---|
+| `cargo fmt --all -- --check` | Pass |
+| `cargo test --all-targets` | Pass: 16 test (6 lib, 9 bin, 1 stdio end-to-end) |
+| `cargo clippy --all-targets -- -D warnings` | Pass |
+| `core/safety/ollama-guard`: `cargo test --all-targets` | Pass: 28 test (12 lib, 16 bin) |
+| `cd core/mcp && ./.venv/bin/pytest server/ -q` | Pass: 11 test |
+| Client MCP Python SDK v2 via stdio (Lia) | Pass: initialize, elenco tool e ciclo di vita job |
+| Client HTTP MCP di osservabilita su loopback | Pass |
+
+Il test stdio Rust verifica initialize, `tools/list`, registrazione nodi,
+progetto/agente/job, messaggistica e ACK usando un database temporaneo. Il
+test col client SDK verifica l'interoperabilita del protocollo reale.
+Nessun servizio di sistema e stato modificato; nessun deploy o push e stato
+eseguito.

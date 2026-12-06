@@ -245,14 +245,16 @@ manifest originali), ma il suo README è stato aggiornato per vietare
 esplicitamente il riavvio manuale via `nohup`: quella procedura è la causa
 diretta dell'incidente e non deve più essere usata.
 
-**Nota di scope**: l'MCP server attuale resta un server di *osservazione*
-(node/ollama/gpu/ollama-guard status, tutto read-only). Il livello
-"orchestratore" che userà realmente il Capo Architetto per scegliere ACTION
-e parlare con lo sciame (MCP scritto in Rust, tool per nodo, "DNA Virus")
-è la fase successiva descritta in `/srv/qwen-base/README_AI_VIRUS.md` e non
-è stato implementato in questo intervento: qui è stato corretto solo il
-problema tecnico reale (doppia istanza Ollama / GPU) e reso il modello
-osservabile da MCP.
+**Nota di scope, aggiornata 2026-12-06**: il server MCP Python in
+`core/mcp/server/node_observability_server.py` resta dedicato
+all'osservabilità read-only del nodo. `core/swarm` aggiunge un server MCP
+Rust per Lia sul trasporto stdio: consente solo operazioni esplicite sui
+record di nodi/progetti/agenti/job e sui messaggi di coordinamento, con ruoli,
+tipi messaggio e transizioni limitati dal core Rust. I job sono record e non
+avviano esecuzioni; non sono esposti shell, comandi arbitrari, endpoint di
+rete, credenziali o deploy. Il catalogo di ACTION eseguibili per il Capo
+Architetto e il runtime distribuito ("DNA Virus") restano fasi successive
+descritte in `/srv/qwen-base/README_AI_VIRUS.md`, non implementate qui.
 
 ## 3. Orchestratore ALE
 Ogni richiesta entra da un solo punto decisionale: **l'Agente Orchestratore**.
