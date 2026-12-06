@@ -53,6 +53,7 @@ fn stdio_server_supports_mcp_and_swarm_job_lifecycle() {
     let database = std::env::temp_dir().join(format!("ale-swarm-{}.db", Uuid::new_v4()));
     let mut child = Command::new(env!("CARGO_BIN_EXE_swarm"))
         .args(["mcp", "--db", database.to_str().unwrap()])
+        .env_remove("SWARM_RAGNO_CONFIG")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -85,7 +86,7 @@ fn stdio_server_supports_mcp_and_swarm_job_lifecycle() {
 
     let listed = request(&mut stdin, &mut stdout, 2, "tools/list", json!({}));
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 15);
+    assert_eq!(tools.len(), 16);
 
     let nodes = call_tool(&mut stdin, &mut stdout, 3, "swarm_list_nodes", json!({}));
     assert!(nodes["items"].is_array());

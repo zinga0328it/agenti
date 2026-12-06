@@ -17,13 +17,36 @@ Il processo usa stdin/stdout come canale MCP; `stdout` contiene solo messaggi
 JSON-RPC. Se `--db` e omesso usa `SWARM_DB_PATH`, oppure `./swarm.db`.
 L'host MCP deve avviare questo comando come server stdio per Lia.
 
-Espone 15 tool a schema chiuso per registrare/elencare nodi e agenti,
+Espone 16 tool a schema chiuso per registrare/elencare nodi e agenti,
 creare/elencare progetti, creare e far avanzare job, e accodare/ricevere/
 confermare messaggi tra nodi registrati. I ruoli dei nodi e i tipi messaggio
 sono allowlist; le transizioni dei job sono verificate dal core Rust.
 Messaggi e job sono record di coordinamento: creare o avviare un job non
 esegue task. Non sono esposti shell, comandi arbitrari, accesso generico al
 filesystem, credenziali, operazioni di sistema, endpoint HTTP o deploy.
+
+Il solo tool con effetto remoto e `swarm_dispatch_ragno_simulation`, che
+accetta `job_id` e `description`. Il dispatcher ricava l'agente dal job e
+accetta soltanto ruoli nel catalogo statico del worker RAGNO; la destinazione
+deve essere l'unico nodo `RAGNO` registrato. Riserva atomicamente il job
+assegnato e l'ID in SQLite prima del trasporto: duplicati e risultati incerti
+non vengono ritentati. Un esito positivo richiede ID corrispondente,
+`status=simulated` e `revocation=revoked`; ID/status/revoca e audit vengono
+persistiti. Il job incerto resta `running` e la riserva impedisce un nuovo
+invio.
+
+Il dispatch e disabilitato se manca `SWARM_RAGNO_CONFIG`. Per abilitarlo,
+`SWARM_RAGNO_CONFIG` deve indicare un file JSON locale fuori dal repository,
+con `enabled: true`, host/porta/utente, percorsi assoluti a chiave SSH e
+`known_hosts` pinning per ALE→RAGNO, e i parametri statici richiesti dal worker
+per RAGNO→ZINGA (`zinga_host`, `zinga_port`, `zinga_user`,
+`zinga_identity_file`, `zinga_known_hosts`, `zinga_application_key_file`).
+Il server legge solo il file di configurazione; le chiavi non sono lette nel
+processo MCP. Entrambi gli host devono essere IPv6 Yggdrasil. SSH non legge
+configurazioni utente/agenti, verifica la host key Ed25519, disabilita
+forwarding e invoca esclusivamente `ragno-swarm-worker` con argomenti
+convalidati; la descrizione viaggia solo come JSON su stdin. Il test usa un
+trasporto simulato e non apre connessioni.
 
 ## Correzioni al core
 

@@ -1,7 +1,8 @@
 use std::path::Path;
 use swarm::broker::Message;
 use swarm::{
-    Audit, Broker, Database, Dispatcher, IdentityProvider, LockManager, NodeRole, Registry,
+    Audit, Broker, Database, Dispatcher, IdentityProvider, LockManager, NodeRole, RagnoConfig,
+    RagnoDispatcher, Registry,
 };
 
 #[tokio::main]
@@ -15,7 +16,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let db = Database::new(Path::new(&db_path)).await?;
         db.init_schema().await?;
-        return swarm::mcp::serve_stdio(db).await;
+        let ragno = match RagnoConfig::from_env()? {
+            Some(config) => RagnoDispatcher::ssh(db.clone(), config)?,
+            None => RagnoDispatcher::disabled(db.clone()),
+        };
+        return swarm::mcp::serve_stdio_with_ragno(db, ragno).await;
     }
 
     if !args.is_empty() {

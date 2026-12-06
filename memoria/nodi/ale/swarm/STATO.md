@@ -1,5 +1,29 @@
 # Stato ALE swarm
 
+## Completato: dispatch simulazioni RAGNO (2026-12-06)
+
+- Ramo `pc_ale_swarm`; lette governance, memoria ALE e README worker da
+  `origin/pc_ragno_swarm`.
+- Implementato `swarm_dispatch_ragno_simulation` con input `job_id` e
+  `description`; ruolo agent ricavato dal job e limitato al catalogo statico
+  RAGNO, destinazione letta dal registro e ammessa solo se esiste un unico
+  nodo RAGNO. In assenza di una relazione agent→nodo nello schema precedente,
+  non e stata introdotta una nuova assegnazione mutabile.
+- Protocollo JSON del worker con verifica ID, `simulated` e `revoked`;
+  prenotazione atomica job+dedup SQLite e audit per riserva, risultato e
+  duplicato. Timeout/risposta malformata/esito incerto sono persistiti senza
+  retry. SSH usa comando worker fisso, IPv6 Yggdrasil, `known_hosts`
+  dedicato, strict host-key checking e solo algoritmo Ed25519; config locale
+  esterna abilitata soltanto con `SWARM_RAGNO_CONFIG`.
+- `cargo fmt --manifest-path core/swarm/Cargo.toml -- --check`: pass.
+- `cargo test --manifest-path core/swarm/Cargo.toml --all-targets`: pass,
+  30 test totali (16 lib, 9 bin, 1 MCP stdio, 4 client ZINGA); il dispatch
+  usa solo trasporto simulato, inclusi dedup dopo riapertura DB e concorrenza.
+- `cargo clippy --manifest-path core/swarm/Cargo.toml --all-targets -- -D
+  warnings`: pass.
+- Nessun contatto SSH reale a RAGNO, nessuna lettura di chiavi/segreti,
+  modifica di servizi/SSH/firewall, deploy, commit o push.
+
 - Incarico 2026-12-06 sul ramo `pc_ale_swarm`, base `39bc6e1`; broker
   esaminato con `git show` a `dedb76c`. Modifiche locali non committate.
 - Client Rust separato con SSH Ed25519 e pinning host, firme applicative,

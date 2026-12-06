@@ -15,6 +15,7 @@ pub mod dispatcher;
 pub mod identity;
 pub mod locking;
 pub mod mcp;
+pub mod ragno_dispatch;
 pub mod registry;
 pub mod zinga;
 
@@ -25,6 +26,7 @@ pub use db::Database;
 pub use dispatcher::Dispatcher;
 pub use identity::IdentityProvider;
 pub use locking::LockManager;
+pub use ragno_dispatch::{RagnoConfig, RagnoDispatcher, SshTransport};
 pub use registry::Registry;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

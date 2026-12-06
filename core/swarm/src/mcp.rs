@@ -1,7 +1,7 @@
-//! MCP stdio server for Lia. This exposes bounded swarm operations only;
-//! it deliberately has no shell, filesystem, or network execution tools.
+//! MCP stdio server for Lia. Operations are bounded; the only remote action is
+//! an explicitly configured, fixed-protocol RAGNO simulation dispatch.
 
-use crate::{Broker, Database, Dispatcher, NodeRole, Registry};
+use crate::{Broker, Database, Dispatcher, NodeRole, RagnoDispatcher, Registry};
 use serde_json::{json, Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -14,12 +14,19 @@ const MAX_MESSAGE_LENGTH: usize = 16 * 1024;
 const MESSAGE_TYPES: &[&str] = &["TASK", "STATUS", "RESULT", "ERROR"];
 
 pub async fn serve_stdio(db: Database) -> Result<(), Box<dyn std::error::Error>> {
+    serve_stdio_with_ragno(db.clone(), RagnoDispatcher::disabled(db)).await
+}
+
+pub async fn serve_stdio_with_ragno(
+    db: Database,
+    ragno: RagnoDispatcher,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
 
     while let Some(line) = lines.next_line().await? {
         let response = match serde_json::from_str::<Value>(&line) {
-            Ok(request) => handle_message(&db, request).await,
+            Ok(request) => handle_message(&db, &ragno, request).await,
             Err(_) => Some(json_rpc_error(Value::Null, -32700, "Parse error")),
         };
 
@@ -33,7 +40,7 @@ pub async fn serve_stdio(db: Database) -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
-async fn handle_message(db: &Database, request: Value) -> Option<Value> {
+async fn handle_message(db: &Database, ragno: &RagnoDispatcher, request: Value) -> Option<Value> {
     let id = request.get("id").cloned();
     let method = request.get("method").and_then(Value::as_str);
     let Some(method) = method else {
@@ -76,7 +83,7 @@ async fn handle_message(db: &Database, request: Value) -> Option<Value> {
                 .cloned()
                 .unwrap_or_default();
             let result = match name {
-                Some(name) => call_tool(db, name, &args).await,
+                Some(name) => call_tool(db, ragno, name, &args).await,
                 None => Err("A tool name is required.".to_string()),
             };
             Some(json_rpc_result(id, tool_result(result)))
@@ -166,6 +173,10 @@ fn tool_definitions() -> Vec<Value> {
         tool("swarm_ack_message", "Acknowledge a message", "Acknowledge a message that is currently queued.", json!({
             "message_id": { "type": "string", "minLength": 1 }
         }), &["message_id"]),
+        tool("swarm_dispatch_ragno_simulation", "Dispatch RAGNO simulation", "Send one assigned RAGNO job to its simulation worker. Requires explicit local SSH configuration; never runs arbitrary commands or retries.", json!({
+            "job_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "description": { "type": "string", "minLength": 1, "maxLength": 4096 }
+        }), &["job_id", "description"]),
     ]
 }
 
@@ -183,7 +194,12 @@ fn tool(name: &str, title: &str, description: &str, properties: Value, required:
     })
 }
 
-async fn call_tool(db: &Database, name: &str, args: &Map<String, Value>) -> Result<Value, String> {
+async fn call_tool(
+    db: &Database,
+    ragno: &RagnoDispatcher,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<Value, String> {
     let registry = Registry::new(db.clone());
     let dispatcher = Dispatcher::new(db.clone());
     let broker = Broker::new(db.clone());
@@ -317,6 +333,22 @@ async fn call_tool(db: &Database, name: &str, args: &Map<String, Value>) -> Resu
             .await
             .map(|_| json!({ "status": "acked" }))
             .map_err(database_error),
+        "swarm_dispatch_ragno_simulation" => {
+            if args
+                .keys()
+                .any(|key| !matches!(key.as_str(), "job_id" | "description"))
+            {
+                return Err("Only `job_id` and `description` are accepted.".to_string());
+            }
+            ragno
+                .dispatch(
+                    required_string(args, "job_id")?,
+                    required_string(args, "description")?,
+                )
+                .await
+                .map(|result| json!(result))
+                .map_err(|error| error.to_string())
+        }
         _ => Err("Unknown or unavailable swarm tool.".to_string()),
     }
 }
@@ -353,9 +385,23 @@ fn database_error(error: sqlx::Error) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{handle_message, tool_definitions, tool_result};
-    use crate::Database;
+    use super::{handle_message, tool_result};
+    use crate::{Database, Dispatcher, NodeRole, RagnoConfig, RagnoDispatcher, Registry};
     use serde_json::{json, Value};
+    use std::{future::Future, net::Ipv6Addr, pin::Pin, sync::Arc};
+
+    struct MockRagnoTransport {
+        response: Vec<u8>,
+    }
+
+    impl crate::ragno_dispatch::Transport for MockRagnoTransport {
+        fn exchange<'a>(
+            &'a self,
+            _frame: &'a [u8],
+        ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>, ()>> + Send + 'a>> {
+            Box::pin(async move { Ok(self.response.clone()) })
+        }
+    }
 
     #[test]
     fn successful_tool_results_always_have_object_structured_content() {
@@ -383,9 +429,11 @@ mod tests {
     async fn initialize_and_tool_list_follow_mcp_protocol() {
         let db = Database::in_memory().await.unwrap();
         db.init_schema().await.unwrap();
+        let ragno = RagnoDispatcher::disabled(db.clone());
 
         let initialized = handle_message(
             &db,
+            &ragno,
             json!({
                 "jsonrpc": "2.0",
                 "id": 1,
@@ -399,6 +447,7 @@ mod tests {
 
         let listed = handle_message(
             &db,
+            &ragno,
             json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
         )
         .await
@@ -409,7 +458,8 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), tool_definitions().len());
+        assert_eq!(names.len(), 16);
+        assert!(names.contains(&"swarm_dispatch_ragno_simulation"));
         assert!(!names.iter().any(|name| {
             ["shell", "execute", "command", "write_file", "delete"]
                 .iter()
@@ -421,9 +471,11 @@ mod tests {
     async fn tool_calls_reject_unknown_roles_and_bad_job_transitions() {
         let db = Database::in_memory().await.unwrap();
         db.init_schema().await.unwrap();
+        let ragno = RagnoDispatcher::disabled(db.clone());
 
         let invalid_role = handle_message(
             &db,
+            &ragno,
             json!({
                 "jsonrpc": "2.0",
                 "id": 3,
@@ -440,6 +492,7 @@ mod tests {
 
         let invalid_transition = handle_message(
             &db,
+            &ragno,
             json!({
                 "jsonrpc": "2.0",
                 "id": 4,
@@ -459,11 +512,82 @@ mod tests {
     async fn notifications_have_no_response() {
         let db = Database::in_memory().await.unwrap();
         db.init_schema().await.unwrap();
+        let ragno = RagnoDispatcher::disabled(db.clone());
         let response: Option<Value> = handle_message(
             &db,
+            &ragno,
             json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
         )
         .await;
         assert!(response.is_none());
+    }
+
+    #[tokio::test]
+    async fn ragno_simulation_tool_dispatches_the_registered_job() {
+        let db = Database::in_memory().await.unwrap();
+        db.init_schema().await.unwrap();
+        let registry = Registry::new(db.clone());
+        let ragno_node = registry.register_node(NodeRole::Ragno).await.unwrap();
+        let project = registry.create_project("test").await.unwrap();
+        let agent = registry
+            .register_agent(&project.id, "apache2")
+            .await
+            .unwrap();
+        let jobs = Dispatcher::new(db.clone());
+        let job = jobs.create_job(agent.id.clone()).await.unwrap();
+        jobs.assign_job(&job.id, &agent.id).await.unwrap();
+
+        let mut response = serde_json::to_vec(&json!({
+            "id": job.id,
+            "status": "simulated",
+            "error": null,
+            "revocation": "revoked"
+        }))
+        .unwrap();
+        response.push(b'\n');
+        let config = RagnoConfig {
+            host: "200::1".parse::<Ipv6Addr>().unwrap(),
+            port: 22,
+            user: "ale".to_string(),
+            identity_file: "/tmp/ale_ragno_id".into(),
+            known_hosts: "/tmp/ale_ragno_hosts".into(),
+            zinga_host: "200::2".parse().unwrap(),
+            zinga_port: 22,
+            zinga_user: "ragno".to_string(),
+            zinga_identity_file: "/var/lib/ragno/zinga_id".into(),
+            zinga_known_hosts: "/var/lib/ragno/zinga_hosts".into(),
+            zinga_application_key_file: "/var/lib/ragno/app_key".into(),
+        };
+        let ragno = RagnoDispatcher::enabled(
+            db.clone(),
+            config,
+            Arc::new(MockRagnoTransport { response }),
+        )
+        .unwrap();
+        let result = handle_message(
+            &db,
+            &ragno,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "tools/call",
+                "params": {
+                    "name": "swarm_dispatch_ragno_simulation",
+                    "arguments": {
+                        "job_id": job.id,
+                        "description": "Analisi simulata"
+                    }
+                }
+            }),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(result["result"]["isError"], false);
+        assert_eq!(result["result"]["structuredContent"]["status"], "simulated");
+        assert_eq!(
+            result["result"]["structuredContent"]["destination_node_id"],
+            ragno_node.id
+        );
     }
 }

@@ -107,6 +107,26 @@ impl Database {
         .await?;
 
         sqlx::query(
+            "CREATE TABLE IF NOT EXISTS ragno_dispatches (
+                job_id TEXT PRIMARY KEY,
+                agent_id TEXT NOT NULL,
+                node_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                worker_id TEXT,
+                worker_status TEXT,
+                worker_error TEXT,
+                revocation TEXT,
+                started_at TEXT NOT NULL,
+                completed_at TEXT,
+                FOREIGN KEY(job_id) REFERENCES jobs(id),
+                FOREIGN KEY(agent_id) REFERENCES agents(id),
+                FOREIGN KEY(node_id) REFERENCES nodes(id)
+            )",
+        )
+        .execute(&self.pool)
+        .await?;
+
+        sqlx::query(
             "CREATE TABLE IF NOT EXISTS audit_log (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 timestamp TEXT NOT NULL,

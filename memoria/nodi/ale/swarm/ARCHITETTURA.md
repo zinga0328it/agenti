@@ -1,5 +1,21 @@
 # ALE swarm: client identita ZINGA
 
+## Nuovo incarico: dispatch simulazioni RAGNO
+
+Implementato il tool MCP `swarm_dispatch_ragno_simulation` con input `job_id`
+e `description`, dedicato alle sole simulazioni del worker RAGNO. L'agente
+viene ricavato dal ruolo associato al job nel registro e accettato soltanto
+se presente nel catalogo statico del worker; la destinazione si ricava dal
+registro solo quando esiste un unico nodo RAGNO. Non essendoci una relazione
+agent→nodo nello schema precedente, non e stata introdotta una nuova
+assegnazione mutabile. Prenotazione/deduplicazione e audit sono persistiti
+atomicamente in SQLite. Il protocollo JSON verifica ID, `simulated` e revoca
+confermata; ogni esito incerto resta senza retry. Il trasporto di produzione
+e SSH a comando fisso con verifica Ed25519 della host key; configurazione
+locale esplicita, disabilitata per default. Test e integrazione MCP usano
+esclusivamente un trasporto simulato; nessun collegamento reale a RAGNO o
+modifica di servizi.
+
 Incarico 2026-12-06: sviluppare un client Rust separato dal server MCP
 attivo, per il broker pubblicato su `pc_zinga_identity`. Il broker e una
 libreria locale, non un servizio di rete; il collegamento richiede un
