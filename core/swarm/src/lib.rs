@@ -7,6 +7,7 @@
 //! - Yggdrasil/SSH: Comunicazione tra nodi
 //! - Lia: Coordinamento tramite MCP
 
+pub mod ale_dev;
 pub mod audit;
 pub mod broker;
 pub mod config;
@@ -49,3 +50,9 @@ impl std::fmt::Display for NodeRole {
         }
     }
 }
+
+pub mod lab_client;
+
+pub mod lab_transport;
+
+pub mod lab_dispatch;

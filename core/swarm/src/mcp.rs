@@ -1,5 +1,5 @@
-//! MCP stdio server for Lia. Operations are bounded; the only remote action is
-//! an explicitly configured, fixed-protocol RAGNO simulation dispatch.
+//! MCP stdio server for Lia with bounded swarm coordination and local ALE
+//! development workspaces.
 
 use crate::{Broker, Database, Dispatcher, NodeRole, RagnoDispatcher, Registry};
 use serde_json::{json, Map, Value};
@@ -21,6 +21,9 @@ pub async fn serve_stdio_with_ragno(
     db: Database,
     ragno: RagnoDispatcher,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    if let Err(error) = crate::ale_dev::AleDev::new(db.clone()).resume().await {
+        eprintln!("ALE development task recovery failed: {error}");
+    }
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
 
@@ -66,7 +69,7 @@ async fn handle_message(db: &Database, ragno: &RagnoDispatcher, request: Value) 
                             "name": SERVER_NAME,
                             "version": SERVER_VERSION
                         },
-                        "instructions": "Lia may use only the listed, bounded swarm coordination tools. No shell or arbitrary command execution is available."
+                        "instructions": "Development operates under /home/ale/einstein using the existing authenticated MCP connector. Projects and experiments have local audit and rollback snapshots. Local actions do not use ZINGA; distributed node communication continues to use it."
                     }),
                 )
             })
@@ -204,10 +207,73 @@ fn tool_definitions() -> Vec<Value> {
         tool("swarm_ack_message", "Acknowledge a message", "Acknowledge a message that is currently queued.", json!({
             "message_id": { "type": "string", "minLength": 1 }
         }), &["message_id"]),
+        tool("swarm_dispatch_ragno_lab", "Execute signed lab job", "Execute an assigned backend-project laboratory job on RAGNO using a signed ZINGA permit. No production deployment or automatic retry.", json!({
+            "job_id": {"type": "string", "maxLength": 64},
+            "description": {"type": "string", "maxLength": 4096}
+        }), &["job_id", "description"]),
         tool("swarm_dispatch_ragno_simulation", "Dispatch RAGNO simulation", "Send one assigned RAGNO job to its simulation worker. Requires explicit local SSH configuration; never runs arbitrary commands or retries.", json!({
             "job_id": { "type": "string", "minLength": 1, "maxLength": 64 },
             "description": { "type": "string", "minLength": 1, "maxLength": 4096 }
         }), &["job_id", "description"]),
+        tool("ale_dev_create_project", "Create local project", "Create a distinct experiment folder inside /home/ale/einstein with source, tests, results, and documentation. Existing projects are preserved. No project count limit.", json!({
+            "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "template": { "type": "string", "enum": ["empty", "cargo", "lean", "python"] }
+        }), &["name", "template"]),
+        tool("ale_dev_list_projects", "List local projects", "List project folders directly under Einstein; nested projects can be addressed by relative path.", json!({}), &[]),
+        tool("ale_dev_create_directory", "Create project folder", "Create a relative directory inside any Einstein project; use project_id='.' for Einstein root. Traversal and symlinks are rejected.", json!({
+            "project_id": { "type": "string", "minLength": 1, "maxLength": 1024 },
+            "path": { "type": "string", "minLength": 1, "maxLength": 512 }
+        }), &["project_id", "path"]),
+        tool("ale_dev_list_files", "List project files", "List files in any Einstein project; use project_id='.' for the root. Symlinks, credentials, and internal state are not traversed.", json!({
+            "project_id": { "type": "string", "minLength": 1, "maxLength": 1024 },
+            "offset": { "type": "integer", "minimum": 0, "maximum": 200000 }
+        }), &["project_id"]),
+        tool("ale_dev_read_file", "Read project file", "Read a UTF-8 file under Einstein, up to 1 MiB. Paths outside the root, symlinks, and credential-like files are rejected.", json!({
+            "project_id": { "type": "string", "minLength": 1, "maxLength": 1024 },
+            "path": { "type": "string", "minLength": 1, "maxLength": 512 }
+        }), &["project_id", "path"]),
+        tool("ale_dev_write_file", "Write project file", "Atomically write a UTF-8 file under Einstein; previous contents are snapshotted for file rollback and the action is audited locally.", json!({
+            "project_id": { "type": "string", "minLength": 1, "maxLength": 1024 },
+            "path": { "type": "string", "minLength": 1, "maxLength": 512 },
+            "content": { "type": "string", "maxLength": 1048576 }
+        }), &["project_id", "path", "content"]),
+        tool("ale_dev_edit_file", "Edit project file", "Replace one exact, unique text occurrence under Einstein; the previous file is snapshotted and the action is audited locally.", json!({
+            "project_id": { "type": "string", "minLength": 1, "maxLength": 1024 },
+            "path": { "type": "string", "minLength": 1, "maxLength": 512 },
+            "old": { "type": "string", "minLength": 1, "maxLength": 1048576 },
+            "new": { "type": "string", "maxLength": 1048576 }
+        }), &["project_id", "path", "old", "new"]),
+        tool("ale_dev_rollback_file", "Roll back file", "Restore one file snapshot under Einstein; the current version is retained first.", json!({
+            "project_id": { "type": "string", "minLength": 1, "maxLength": 1024 },
+            "backup_id": { "type": "string", "minLength": 1, "maxLength": 64 }
+        }), &["project_id", "backup_id"]),
+        tool("ale_dev_snapshot_project", "Snapshot experiment", "Create a source snapshot of an Einstein project before significant changes. Cache folders, symlinks, and credential-like files are excluded.", json!({
+            "project_id": { "type": "string", "minLength": 1, "maxLength": 1024 }
+        }), &["project_id"]),
+        tool("ale_dev_rollback_project", "Roll back experiment", "Restore a project snapshot; a safety snapshot of current source is retained first.", json!({
+            "project_id": { "type": "string", "minLength": 1, "maxLength": 1024 },
+            "snapshot_id": { "type": "string", "minLength": 1, "maxLength": 64 }
+        }), &["project_id", "snapshot_id"]),
+        tool("ale_dev_start_task", "Start isolated task", "Queue a persistent fixed-command build, test, run, dependency, Python, Lean/Lake, or Mathlib task in a container with no host credentials or Docker socket. Dependency tasks alone receive network access; task source is snapshotted first.", json!({
+            "project_id": { "type": "string", "minLength": 1, "maxLength": 1024 },
+            "kind": { "type": "string", "enum": ["cargo_build", "cargo_test", "cargo_run", "cargo_fetch", "cargo_fmt", "cargo_clippy", "lake_build", "lake_run", "lake_test", "lake_check", "lake_update", "lean_install", "mathlib_cache", "python_env", "python_install", "python_test", "python_run"] },
+            "target": { "type": "string", "maxLength": 512 }
+        }), &["project_id", "kind"]),
+        tool("ale_dev_delegate", "Delegate project work", "Delegate to Copilot or Codex CLI. Codex runs in an isolated container with a dedicated auth profile and OpenAI-only proxy egress; normal operations require no confirmation. A source snapshot is created first and prompts are not persisted.", json!({
+            "project_id": { "type": "string", "minLength": 1, "maxLength": 1024 },
+            "provider": { "type": "string", "enum": ["copilot", "codex"] },
+            "prompt": { "type": "string", "minLength": 1, "maxLength": 8192 }
+        }), &["project_id", "provider", "prompt"]),
+        tool("ale_dev_security_scan", "Scan project security", "Run Codex Security in an isolated container using its separate auth profile and OpenAI-only proxy egress. Findings are never patched automatically and output is available through the task log.", json!({
+            "project_id": { "type": "string", "minLength": 1, "maxLength": 1024 }
+        }), &["project_id"]),
+        tool("ale_dev_auth_status", "Check executor authentication", "Report whether the dedicated Codex and Codex Security executor profiles are configured. Only file metadata is checked; tokens and auth contents are never returned.", json!({}), &[]),
+        tool("ale_dev_get_task", "Get task result", "Retrieve persistent status, exit code, and bounded output for an ALE development task.", json!({
+            "task_id": { "type": "string", "minLength": 1, "maxLength": 64 }
+        }), &["task_id"]),
+        tool("ale_dev_list_tasks", "List project tasks", "List the latest persistent development tasks for an ALE-managed project.", json!({
+            "project_id": { "type": "string", "minLength": 1, "maxLength": 1024 }
+        }), &["project_id"]),
     ]
 }
 
@@ -418,6 +484,22 @@ async fn call_tool(
             .await
             .map(|_| json!({ "status": "acked" }))
             .map_err(database_error),
+        "swarm_dispatch_ragno_lab" => {
+            if args
+                .keys()
+                .any(|k| !matches!(k.as_str(), "job_id" | "description"))
+            {
+                return Err("Invalid arguments.".into());
+            }
+
+            crate::lab_dispatch::dispatch(
+                db,
+                required_string(args, "job_id")?,
+                required_string(args, "description")?,
+            )
+            .await
+            .map_err(|e| e.to_string())
+        }
         "swarm_dispatch_ragno_simulation" => {
             if args
                 .keys()
@@ -434,7 +516,152 @@ async fn call_tool(
                 .map(|result| json!(result))
                 .map_err(|error| error.to_string())
         }
+        "ale_dev_create_project" => {
+            only_keys(args, &["name", "template"])?;
+            crate::ale_dev::AleDev::new(db.clone())
+                .create_project(
+                    required_string(args, "name")?,
+                    required_string(args, "template")?,
+                )
+                .await
+        }
+        "ale_dev_list_projects" => {
+            only_keys(args, &[])?;
+            crate::ale_dev::AleDev::new(db.clone())
+                .list_projects()
+                .await
+        }
+        "ale_dev_create_directory" => {
+            only_keys(args, &["project_id", "path"])?;
+            crate::ale_dev::AleDev::new(db.clone())
+                .create_directory(
+                    required_string(args, "project_id")?,
+                    required_string(args, "path")?,
+                )
+                .await
+        }
+        "ale_dev_list_files" => {
+            only_keys(args, &["project_id", "offset"])?;
+            let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0);
+            if offset > 200_000 {
+                return Err("File list offset is too large.".into());
+            }
+            crate::ale_dev::AleDev::new(db.clone())
+                .list_files(required_string(args, "project_id")?, offset as usize)
+                .await
+        }
+        "ale_dev_read_file" => {
+            only_keys(args, &["project_id", "path"])?;
+            crate::ale_dev::AleDev::new(db.clone())
+                .read_file(
+                    required_string(args, "project_id")?,
+                    required_string(args, "path")?,
+                )
+                .await
+        }
+        "ale_dev_write_file" => {
+            only_keys(args, &["project_id", "path", "content"])?;
+            let content = required_string(args, "content")?;
+            crate::ale_dev::AleDev::new(db.clone())
+                .write_file(
+                    required_string(args, "project_id")?,
+                    required_string(args, "path")?,
+                    content,
+                )
+                .await
+        }
+        "ale_dev_edit_file" => {
+            only_keys(args, &["project_id", "path", "old", "new"])?;
+            crate::ale_dev::AleDev::new(db.clone())
+                .edit_file(
+                    required_string(args, "project_id")?,
+                    required_string(args, "path")?,
+                    required_string(args, "old")?,
+                    required_string(args, "new")?,
+                )
+                .await
+        }
+        "ale_dev_rollback_file" => {
+            only_keys(args, &["project_id", "backup_id"])?;
+            crate::ale_dev::AleDev::new(db.clone())
+                .rollback_file(
+                    required_string(args, "project_id")?,
+                    required_string(args, "backup_id")?,
+                )
+                .await
+        }
+        "ale_dev_snapshot_project" => {
+            only_keys(args, &["project_id"])?;
+            crate::ale_dev::AleDev::new(db.clone())
+                .snapshot_project(required_string(args, "project_id")?)
+                .await
+        }
+        "ale_dev_rollback_project" => {
+            only_keys(args, &["project_id", "snapshot_id"])?;
+            crate::ale_dev::AleDev::new(db.clone())
+                .rollback_project(
+                    required_string(args, "project_id")?,
+                    required_string(args, "snapshot_id")?,
+                )
+                .await
+        }
+        "ale_dev_start_task" => {
+            only_keys(args, &["project_id", "kind", "target"])?;
+            let target = match args.get("target") {
+                None => None,
+                Some(Value::String(value)) => Some(value.as_str()),
+                _ => return Err("Task target must be a relative path string.".into()),
+            };
+            crate::ale_dev::AleDev::new(db.clone())
+                .start_task(
+                    required_string(args, "project_id")?,
+                    required_string(args, "kind")?,
+                    None,
+                    target,
+                )
+                .await
+        }
+        "ale_dev_delegate" => {
+            only_keys(args, &["project_id", "provider", "prompt"])?;
+            crate::ale_dev::AleDev::new(db.clone())
+                .delegate(
+                    required_string(args, "project_id")?,
+                    required_string(args, "provider")?,
+                    required_string(args, "prompt")?,
+                )
+                .await
+        }
+        "ale_dev_security_scan" => {
+            only_keys(args, &["project_id"])?;
+            crate::ale_dev::AleDev::new(db.clone())
+                .security_scan(required_string(args, "project_id")?)
+                .await
+        }
+        "ale_dev_auth_status" => {
+            only_keys(args, &[])?;
+            crate::ale_dev::AleDev::new(db.clone()).auth_status().await
+        }
+        "ale_dev_get_task" => {
+            only_keys(args, &["task_id"])?;
+            crate::ale_dev::AleDev::new(db.clone())
+                .get_task(required_string(args, "task_id")?)
+                .await
+        }
+        "ale_dev_list_tasks" => {
+            only_keys(args, &["project_id"])?;
+            crate::ale_dev::AleDev::new(db.clone())
+                .list_tasks(required_string(args, "project_id")?)
+                .await
+        }
         _ => Err("Unknown or unavailable swarm tool.".to_string()),
+    }
+}
+
+fn only_keys(args: &Map<String, Value>, allowed: &[&str]) -> Result<(), String> {
+    if args.keys().any(|key| !allowed.contains(&key.as_str())) {
+        Err("Unexpected tool argument.".into())
+    } else {
+        Ok(())
     }
 }
 
@@ -554,14 +781,20 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 19);
+        assert_eq!(names.len(), 36);
+        assert!(names.contains(&"swarm_dispatch_ragno_lab"));
         assert!(names.contains(&"swarm_dispatch_ragno_simulation"));
+        assert!(names.contains(&"ale_dev_write_file"));
+        assert!(names.contains(&"ale_dev_start_task"));
+        assert!(names.contains(&"ale_dev_delegate"));
+        assert!(names.contains(&"ale_dev_security_scan"));
+        assert!(names.contains(&"ale_dev_snapshot_project"));
+        assert!(names.contains(&"ale_dev_rollback_project"));
+        assert!(names.contains(&"ale_dev_auth_status"));
         assert!(!names.contains(&"swarm_bind_agent_to_node"));
-        assert!(!names.iter().any(|name| {
-            ["shell", "execute", "command", "write_file", "delete"]
-                .iter()
-                .any(|forbidden| name.contains(forbidden))
-        }));
+        assert!(!names.contains(&"shell"));
+        assert!(!names.contains(&"execute_command"));
+        assert!(!names.contains(&"write_file"));
     }
 
     #[tokio::test]

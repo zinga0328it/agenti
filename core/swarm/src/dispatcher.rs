@@ -107,7 +107,10 @@ impl Dispatcher {
         let now = Utc::now().to_rfc3339();
 
         let result = sqlx::query(
-            "UPDATE jobs SET state = ?, updated_at = ? WHERE id = ? AND agent_id = ? AND state = ?",
+            "UPDATE jobs SET state = ?, updated_at = ? WHERE id = ? AND agent_id = ? AND state = ? AND NOT EXISTS (
+    SELECT 1 FROM lab_dispatches
+    WHERE job_id=jobs.id
+)",
         )
         .bind(JobState::Assigned.to_string())
         .bind(&now)
@@ -128,14 +131,18 @@ impl Dispatcher {
     pub async fn start_job(&self, job_id: &str) -> Result<(), sqlx::Error> {
         let now = Utc::now().to_rfc3339();
 
-        let result =
-            sqlx::query("UPDATE jobs SET state = ?, updated_at = ? WHERE id = ? AND state = ?")
-                .bind(JobState::Running.to_string())
-                .bind(&now)
-                .bind(job_id)
-                .bind(JobState::Assigned.to_string())
-                .execute(self.db.pool())
-                .await?;
+        let result = sqlx::query(
+            "UPDATE jobs SET state = ?, updated_at = ? WHERE id = ? AND state = ? AND NOT EXISTS (
+    SELECT 1 FROM lab_dispatches
+    WHERE job_id=jobs.id
+)",
+        )
+        .bind(JobState::Running.to_string())
+        .bind(&now)
+        .bind(job_id)
+        .bind(JobState::Assigned.to_string())
+        .execute(self.db.pool())
+        .await?;
 
         if result.rows_affected() == 0 {
             return Err(sqlx::Error::RowNotFound);
@@ -148,14 +155,18 @@ impl Dispatcher {
     pub async fn complete_job(&self, job_id: &str) -> Result<(), sqlx::Error> {
         let now = Utc::now().to_rfc3339();
 
-        let result =
-            sqlx::query("UPDATE jobs SET state = ?, updated_at = ? WHERE id = ? AND state = ?")
-                .bind(JobState::Done.to_string())
-                .bind(&now)
-                .bind(job_id)
-                .bind(JobState::Running.to_string())
-                .execute(self.db.pool())
-                .await?;
+        let result = sqlx::query(
+            "UPDATE jobs SET state = ?, updated_at = ? WHERE id = ? AND state = ? AND NOT EXISTS (
+    SELECT 1 FROM lab_dispatches
+    WHERE job_id=jobs.id
+)",
+        )
+        .bind(JobState::Done.to_string())
+        .bind(&now)
+        .bind(job_id)
+        .bind(JobState::Running.to_string())
+        .execute(self.db.pool())
+        .await?;
 
         if result.rows_affected() == 0 {
             return Err(sqlx::Error::RowNotFound);
@@ -169,7 +180,10 @@ impl Dispatcher {
         let now = Utc::now().to_rfc3339();
 
         let result = sqlx::query(
-            "UPDATE jobs SET state = ?, updated_at = ? WHERE id = ? AND state IN (?, ?, ?)",
+            "UPDATE jobs SET state = ?, updated_at = ? WHERE id = ? AND state IN (?, ?, ?) AND NOT EXISTS (
+    SELECT 1 FROM lab_dispatches
+    WHERE job_id=jobs.id
+)",
         )
         .bind(JobState::Failed.to_string())
         .bind(&now)

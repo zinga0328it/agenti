@@ -139,6 +139,23 @@ impl Database {
         .await?;
 
         sqlx::query(
+            "CREATE TABLE IF NOT EXISTS lab_dispatches (
+                job_id TEXT PRIMARY KEY,
+                agent_id TEXT NOT NULL,
+                node_id TEXT NOT NULL,
+                payload_sha256 TEXT NOT NULL,
+                status TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                finished_at TEXT,
+                FOREIGN KEY(job_id) REFERENCES jobs(id),
+                FOREIGN KEY(agent_id) REFERENCES agents(id),
+                FOREIGN KEY(node_id) REFERENCES nodes(id)
+            )",
+        )
+        .execute(&self.pool)
+        .await?;
+
+        sqlx::query(
             "CREATE TABLE IF NOT EXISTS audit_log (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 timestamp TEXT NOT NULL,

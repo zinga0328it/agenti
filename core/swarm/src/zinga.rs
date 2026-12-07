@@ -1,5 +1,8 @@
 //! Proposed, fail-closed ALE client for the ZINGA identity broker.
 
+mod lab_permit;
+pub use lab_permit::LabPermit;
+
 use ed25519_dalek::{Signer, SigningKey};
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
@@ -238,6 +241,12 @@ enum Request<'a> {
         request: &'a str,
         signature: &'a str,
     },
+    LabPermit {
+        credential: &'a str,
+        nonce: &'a str,
+        job: &'a str,
+        signature: &'a str,
+    },
     Revoke {
         credential: &'a str,
         nonce: &'a str,
@@ -262,6 +271,11 @@ enum Response {
         replacement: Option<Issued>,
     },
     Rejected,
+    LabPermitIssued {
+        identity: Identity,
+        permit: LabPermit,
+        replacement: Option<Issued>,
+    },
     Revoked,
 }
 
