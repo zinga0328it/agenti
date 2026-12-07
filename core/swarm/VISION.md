@@ -9,7 +9,9 @@ Il prodotto non è un semplice connettore MCP né un abbonamento a un chatbot. I
 
 ## 1. Proposta commerciale
 
-Servicess.net intende offrire, su preventivo:
+Servicess.net intende operare principalmente come partner tecnologico e operativo delle imprese, mediante partecipazione societaria o accordi formalizzati di partecipazione ai risultati. Il titolare apporta competenze, lavoro, architettura, strumenti e manutenzione, assumendo una parte del rischio imprenditoriale. Il modello non prevede necessariamente un compenso fisso per lo sviluppo: la remunerazione può derivare dagli utili o dai risultati economici concordati. Non si tratta di vendere, affittare o rivendere account AI.
+
+Contributi tecnologici della partnership:
 
 | Componente | Servizio |
 |---|---|
@@ -21,9 +23,9 @@ Servicess.net intende offrire, su preventivo:
 | Architettura ALE-SWARM | Orchestrazione, ruoli specializzati, separazione dei servizi e dei privilegi, versionamento, backup, rollback e procedure di continuità. |
 | Manutenzione | Presidio del core su ALE, aggiornamento controllato di Codex, Copilot, runtime, connettori e componenti; supporto software e pianificazione dell'evoluzione hardware. |
 
-Il prezzo comprende il lavoro professionale di progettazione, integrazione, collaudo, installazione e assistenza. Hardware, servizi terzi, consumi AI, manutenzione ricorrente e attività straordinarie sono voci da quantificare nel preventivo. Il costo non dipende semplicemente dal numero di connettori.
+Il valore dell'apporto comprende progettazione, integrazione, collaudo, installazione e assistenza. Prima di iniziare, le parti definiscono per iscritto quote o criterio di partecipazione agli utili, responsabilità, costi hardware, licenze, consumi AI, spese sostenute, proprietà intellettuale, diritto di consultare i risultati economici e condizioni di uscita. In assenza di risultati sostenibili, il partner può cessare il proprio apporto secondo gli accordi applicabili, garantendo una transizione ordinata. La forma societaria, fiscale e contrattuale va validata con i professionisti competenti: la sola partita IVA non attribuisce la qualità di socio.
 
-L'uso di ChatGPT, GitHub, posta elettronica e altri servizi compatibili avviene mediante account nominativi, permessi concessi dal cliente e licenze valide. Il workspace Servicess è destinato allo sviluppo e alla collaborazione interna consentita. L'offerta ai clienti esterni deve usare licenze intestate al cliente o integrazioni API autorizzate; eventuali accordi diversi richiedono autorizzazione del fornitore. Non sono previste condivisione di credenziali, rivendita o locazione di account. Riferimento: [OpenAI Services Agreement, sezioni 2 e 3](https://openai.com/policies/services-agreement/). Disponibilità, costi e compatibilità delle funzionalità terze vanno verificati prima di ogni contratto.
+ChatGPT, GitHub, posta elettronica e altri servizi compatibili sono strumenti di lavoro, non prodotti rivenduti. Il workspace Famiglia può essere utilizzato per i membri effettivi e continuativi del team, con accessi individuali e autorizzazioni appropriate. Le eventuali società partecipate possono accedere allo stesso account nei casi ammessi dal contratto OpenAI (per le affiliate, secondo la definizione di controllo); una quota societaria o una partecipazione agli utili non implica automaticamente tale requisito. Per soggetti non ammessi si utilizzano workspace separati o integrazioni API consentite. Nessuna condivisione di credenziali, rivendita o locazione di accessi. Riferimenti: [OpenAI Services Agreement, sezioni 1.4, 2, 3 e 17](https://openai.com/it-IT/policies/services-agreement/) e [Gestione membri ChatGPT Business](https://help.openai.com/en/articles/8542216-managing-members-seat-types-and-roles-in-chatgpt-business). Verificare licenze, privacy, autorizzazioni e disponibilità prima di attivare ogni collaborazione.
 
 ## 2. Il cliente controlla il proprio software e i propri dati
 
@@ -31,8 +33,8 @@ L'applicazione e il database operativo vengono distribuiti su infrastruttura del
 
 La proprietà locale dei dati non implica che ogni elaborazione AI sia locale: il contesto minimo necessario può essere inviato a servizi esterni autorizzati, con regole di riservatezza, minimizzazione, accesso e conservazione definite prima dell'utilizzo.
 
-Alla sospensione o cessazione del servizio, anche per mancato pagamento secondo contratto:
-- si sospendono assistenza, nuove elaborazioni e accessi amministrativi del fornitore; si revocano le relative autorizzazioni, non l'account personale del cliente;
+Alla cessazione della partnership o del servizio, anche per insostenibilità economica, secondo gli accordi societari e contrattuali:
+- si cessano le prestazioni concordate e si revocano gli accessi del partner non più autorizzato; se un membro lascia il team, il suo accesso al workspace può essere rimosso secondo i ruoli e le condizioni applicabili, senza eliminare il suo account personale;
 - applicazione, database, backup e documentazione restano disponibili al cliente nei limiti contrattuali; non si bloccano o cancellano i suoi dati;
 - il connettore può rimanere installato e utilizzabile localmente, senza accesso remoto del fornitore in assenza di autorizzazione;
 - una nuova adesione può riattivare l'assistenza e l'integrazione mediante consenso, verifica delle versioni e nuove credenziali.
@@ -100,7 +102,7 @@ L'automazione può preparare configurazioni, orchestrare migrazioni e misurare l
 
 La nostra architettura di sicurezza è un elemento autonomo del valore ingegneristico e non coincide con Codex Security, che è uno degli strumenti di revisione. Non si dichiara equivalenza, superiorità o certificazione rispetto a prodotti terzi senza benchmark e valutazioni indipendenti.
 
-**Stato commerciale:** progetto in sviluppo avanzato e sperimentazione, con servizi di progettazione e integrazione su preventivo. La sostituzione integrale dell'IDE, l'autonomia multi-agente su produzione e la manutenzione rapida di hardware distribuito sono obiettivi della roadmap. Non costituiscono funzionalità garantite già disponibili.
+**Stato commerciale:** progetto in sviluppo avanzato e sperimentazione, orientato a partnership tecnologiche operative con partecipazione ai risultati economici, da formalizzare caso per caso. La sostituzione integrale dell'IDE, l'autonomia multi-agente su produzione e la manutenzione rapida di hardware distribuito sono obiettivi della roadmap. Non costituiscono funzionalità garantite già disponibili.
 
 ## Riferimenti
 
