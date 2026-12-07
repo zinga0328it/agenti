@@ -1,0 +1,112 @@
+# ALE-SWARM — AI Super IDE
+## Dall'idea al software, su infrastruttura di proprietà del cliente
+
+**Progetto R&D di Servicess.net — visione e roadmap, 7 dicembre 2026.**
+
+ALE-SWARM è una piattaforma agentica modulare per progettare, sviluppare, verificare, distribuire e mantenere applicazioni attraverso l'intelligenza artificiale. L'obiettivo è sostituire progressivamente, per i flussi supportati, l'intero ambiente di sviluppo tradizionale: l'utente descrive in linguaggio naturale il risultato desiderato, mentre l'orchestratore coordina specialisti, strumenti di sviluppo, infrastruttura e verifiche.
+
+Il prodotto non è un semplice connettore MCP né un abbonamento a un chatbot. Il valore è nell'architettura proprietaria di integrazione, nella realizzazione del software e nella manutenzione di un'infrastruttura controllabile, aggiornabile e documentata.
+
+## 1. Proposta commerciale
+
+Servicess.net intende offrire, su preventivo:
+
+| Componente | Servizio |
+|---|---|
+| Interfaccia AI | Configurazione dell'ambiente ChatGPT del cliente e degli strumenti compatibili, con assistenza nell'uso professionale. |
+| Hardware | Uno o più computer/server dimensionati per il progetto; configurazioni tipiche da due nodi in su, espandibili in base ai carichi e alle esigenze. |
+| Connettori MCP | Integrazioni dedicate, con identità, autorizzazioni, audit e isolamento per cliente. |
+| Sviluppo software | Analisi dei requisiti, progettazione, codice, compilazione, test, documentazione e pubblicazione controllata sul computer del cliente. |
+| Sicurezza | Revisione del software con Codex Security quando disponibile e autorizzato, verifiche architetturali e gestione documentata delle correzioni. |
+| Architettura ALE-SWARM | Orchestrazione, ruoli specializzati, separazione dei servizi e dei privilegi, versionamento, backup, rollback e procedure di continuità. |
+| Manutenzione | Presidio del core su ALE, aggiornamento controllato di Codex, Copilot, runtime, connettori e componenti; supporto software e pianificazione dell'evoluzione hardware. |
+
+Il prezzo comprende il lavoro professionale di progettazione, integrazione, collaudo, installazione e assistenza. Hardware, servizi terzi, consumi AI, manutenzione ricorrente e attività straordinarie sono voci da quantificare nel preventivo. Il costo non dipende semplicemente dal numero di connettori.
+
+L'uso di ChatGPT, GitHub, posta elettronica e altri servizi compatibili avviene mediante account nominativi, permessi concessi dal cliente e licenze valide. Il workspace Servicess è destinato allo sviluppo e alla collaborazione interna consentita. L'offerta ai clienti esterni deve usare licenze intestate al cliente o integrazioni API autorizzate; eventuali accordi diversi richiedono autorizzazione del fornitore. Non sono previste condivisione di credenziali, rivendita o locazione di account. Riferimento: [OpenAI Services Agreement, sezioni 2 e 3](https://openai.com/policies/services-agreement/). Disponibilità, costi e compatibilità delle funzionalità terze vanno verificati prima di ogni contratto.
+
+## 2. Il cliente controlla il proprio software e i propri dati
+
+L'applicazione e il database operativo vengono distribuiti su infrastruttura del cliente, quando questo è il modello concordato. Il cliente mantiene il controllo dei dati, delle proprie identità amministrative, dei backup, dei repository autorizzati e delle procedure di ripristino. Proprietà e licenze del codice applicativo, del core ALE-SWARM e delle dipendenze devono essere esplicitate nel contratto; nessuna licenza di terzi viene trasferita implicitamente.
+
+La proprietà locale dei dati non implica che ogni elaborazione AI sia locale: il contesto minimo necessario può essere inviato a servizi esterni autorizzati, con regole di riservatezza, minimizzazione, accesso e conservazione definite prima dell'utilizzo.
+
+Alla sospensione o cessazione del servizio, anche per mancato pagamento secondo contratto:
+- si sospendono assistenza, nuove elaborazioni e accessi amministrativi del fornitore; si revocano le relative autorizzazioni, non l'account personale del cliente;
+- applicazione, database, backup e documentazione restano disponibili al cliente nei limiti contrattuali; non si bloccano o cancellano i suoi dati;
+- il connettore può rimanere installato e utilizzabile localmente, senza accesso remoto del fornitore in assenza di autorizzazione;
+- una nuova adesione può riattivare l'assistenza e l'integrazione mediante consenso, verifica delle versioni e nuove credenziali.
+
+Il principio commerciale è ridurre la dipendenza dal fornitore senza rinunciare al valore della manutenzione continuativa. Portabilità e autonomia devono essere provate, non soltanto dichiarate.
+
+## 3. Architettura di riferimento
+
+```text
+Utente / azienda
+        |
+ChatGPT: dialogo, analisi, progettazione, coordinamento
+        |
+MCP ALE-SWARM: autorizzazione, strumenti tipizzati, audit
+        |
+ALE: core, orchestrazione, sviluppo isolato, gestione release
+        |
+        +-- Codex / Copilot / compilatori / Lean 4 / Mathlib
+        +-- RAGNO: sciami e componenti applicativi
+        +-- AAA: componenti applicativi e PostgreSQL
+        +-- ALEX: pubblicazione web Apache2, revisione di sicurezza
+        +-- ZINGA: identità distribuite, emissione e revoca delle credenziali
+        |
+Infrastruttura dedicata del cliente: applicazione, dati, backup
+```
+
+I ruoli dei nodi sono riferimenti progettuali; la topologia effettiva di ogni installazione viene rilevata e documentata. I nodi dei clienti non devono condividere credenziali, contesti o dati tra loro. Lo sviluppo locale ALE non dipende da ZINGA; il broker governa i percorsi distribuiti autorizzati. Le identità e le chiavi hanno ciclo di vita, scadenza, rotazione, revoca e audit; i segreti non vengono pubblicati in GitHub.
+
+Gli sciami specializzati comunicano per incarichi circoscritti. Il Consiglio degli sciami formula proposte, valuta dipendenze e rischi; la presidenza umana, assistita da ChatGPT, approva le decisioni sensibili. Gli agenti operano autonomamente entro i limiti concordati. Le modifiche live e i deploy richiedono i gate previsti dalla governance. Il codice viene costruito in moduli indipendenti, riusabili e versionati.
+
+## 4. Primo progetto pilota: gestionale Servicess già esistente
+
+La prima sperimentazione deve affrontare problemi reali del nostro gestionale, non soltanto esercizi dimostrativi. Secondo il perimetro indicato dal titolare, una parte dell'applicazione gira su RAGNO, un'altra su AAA insieme al database PostgreSQL. Il pilot prevede anche il controllo del livello web Apache2 su ALEX e del ciclo di vita delle identità su ZINGA. L'inventario dei servizi, delle dipendenze e dei difetti è il primo deliverable; non si presume che tutti i collegamenti siano già pronti.
+
+1. Inventariare componenti, versioni, API, schema DB, dipendenze e problemi riproducibili; misurare la situazione di partenza.
+2. Creare un ambiente di collaudo separato con dati sintetici o opportunamente anonimizzati, backup verificati e procedure di ripristino.
+3. Riprodurre i difetti e affidare micro-compiti agli specialisti: componenti RAGNO, backend e database AAA, frontend/web ALEX, identità ZINGA.
+4. Delegare le correzioni a Codex e Copilot entro il progetto autorizzato; eseguire test automatici, integrazione API e migrazioni DB compatibili.
+5. Usare Codex Security su copie autorizzate dei sorgenti e delle configurazioni da revisionare, incluso il livello Apache2 di ALEX. Verificare anche la gestione delle credenziali su ZINGA con controlli deterministici, senza trasferire chiavi private nei prompt. Nessuna scansione o modifica live implicita.
+6. Preparare release, differenze, test, backup, piano di deploy e rollback; distribuire soltanto dopo approvazione e verificare il servizio dopo il rilascio.
+7. Documentare esito, tempi, problemi residui, costi e miglioramenti rispetto al processo manuale.
+
+Non sono ancora attestati il completamento del pilot né la correzione di difetti reali del gestionale.
+
+## 5. Aggiornamento rapido di software e hardware
+
+La manutenzione deve facilitare sia le nuove versioni del software sia l'evoluzione fisica dell'infrastruttura. Il core centrale ALE governa release e compatibilità; i connettori e le applicazioni dei clienti mantengono le versioni approvate. Nessun aggiornamento centrale deve modificare automaticamente una produzione senza i gate previsti.
+
+Roadmap hardware: inventario CPU/RAM/GPU/storage/rete, monitoraggio dei colli di bottiglia, manifest riproducibili dei nodi, backup e restore, aggiunta/sostituzione di macchine e migrazione controllata dei servizi. Per PostgreSQL prevedere backup coerenti, prove di ripristino, migrazioni e compatibilità delle versioni. Per nuovi hardware prevedere test di capacità, riconfigurazione delle identità e ritorno al nodo precedente se necessario.
+
+L'automazione può preparare configurazioni, orchestrare migrazioni e misurare l'esito; l'installazione fisica e gli interventi elettrici restano attività tecniche umane. Ridurre fermo macchina, tempi di aggiornamento e dipendenza da hardware specifico è un obiettivo da misurare nel pilot, non una garanzia già raggiunta.
+
+## 6. Stato verificabile e roadmap Super IDE
+
+**Nucleo operativo, verifiche al 7 dicembre 2026:**
+- Connettore MCP con 36 strumenti esposti; operazioni di sviluppo locale su Einstein separate dal percorso distribuito.
+- Creazione di progetti e cartelle, lettura, scrittura, modifica e ripristino di file; esecuzione Python e test Lean/Lake verificati direttamente tramite MCP.
+- Registro sciame: 15 agenti associati a RAGNO; una precedente esecuzione di laboratorio RAGNO è stata completata. La piena autonomia dei 15 agenti non è attestata.
+- Executor isolato per Codex e Codex Security, documentato nel codice e nel README tecnico; entrambi i profili risultano configurati dal controllo MCP dei metadati. La validità remota delle sessioni e i collaudi agentici completi restano da accertare.
+- Il rapporto di sviluppo documenta 63 test automatici superati, un test remoto ignorato, dry-run Security e health del tunnel; non equivale a una certificazione di sicurezza.
+
+**Prossimi traguardi:** collaudo end-to-end degli agenti, gestione completa Git locale e diff, ricerca semantica e indicizzazione, diagnostica e debugger, gestione dipendenze e artefatti, concorrenza e cancellazione dei job, autorizzazioni per cliente, rilascio controllato e riproducibilità, monitoraggio hardware, migrazione e recupero dei nodi. Il consiglio autonomo e la presidenza mensile sono requisiti di governance da completare e collaudare.
+
+**Criteri di accettazione:** costruire un progetto da una richiesta in ChatGPT senza ricorrere a VS Code per le normali attività; risolvere difetti riproducibili del gestionale; verificare build, test, revisione e rollback; dimostrare la separazione fra clienti, la revoca degli accessi e il controllo del DB da parte del cliente; completare una migrazione hardware controllata con integrità dei dati e tempi misurati. Confrontare tempi, passaggi manuali, errori, disponibilità del servizio e costi con il processo precedente.
+
+La nostra architettura di sicurezza è un elemento autonomo del valore ingegneristico e non coincide con Codex Security, che è uno degli strumenti di revisione. Non si dichiara equivalenza, superiorità o certificazione rispetto a prodotti terzi senza benchmark e valutazioni indipendenti.
+
+**Stato commerciale:** progetto in sviluppo avanzato e sperimentazione, con servizi di progettazione e integrazione su preventivo. La sostituzione integrale dell'IDE, l'autonomia multi-agente su produzione e la manutenzione rapida di hardware distribuito sono obiettivi della roadmap. Non costituiscono funzionalità garantite già disponibili.
+
+## Riferimenti
+
+- [README tecnico del connettore](README.md)
+- [Governance degli agenti](../../AGENTS.md)
+- [Memoria architetturale](../../memoria/ARCHITETTURA.md)
+- [Stato del nodo ALE](../../memoria/nodi/ale/swarm/STATO.md)
+
+Servicess.net — progettazione, implementazione, sicurezza e manutenzione di infrastrutture digitali.
