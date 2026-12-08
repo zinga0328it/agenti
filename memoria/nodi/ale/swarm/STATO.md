@@ -238,21 +238,17 @@ nessun merge o deploy automatico.
   `SWARM_AAA_LIVE_TEST` rimosso) passa: 59 test lib, 10 CLI, 1 MCP stdio e 4
   client ZINGA; 2 test Lab live restano ignored. Fmt, Clippy e build release
   passano. I test locali non attestano un executor RAGNO reale.
-- Blocco: `origin/pc_ragno_swarm` dichiara il worker simulato e il codice
-  presente non implementa analisi progettuale. Il job operativo punta al
-  progetto ALE-SWARM Lab, non a FiberSpider; non e' stato lanciato alcun
-  incarico remoto. Analisi FiberSpider **NON VERIFICATA**.
-- Nessuna modifica a FiberSpider o ai suoi dati; nessun test live RAGNO
-  eseguito. Commit del relay ALE `8f5f61f` e report `dac4f4c` pubblicati su
-  `origin/pc_ale_swarm`. L'analisi progettuale RAGNO resta bloccata dal worker
-  simulato e dall'assenza del checkout/scope FiberSpider nel percorso
-  disponibile.
+- Evidenze alla revisione iniziale: `origin/pc_ragno_swarm` dichiara il worker
+  di simulazione; il job esistente era assegnato al progetto ALE-SWARM Lab, non
+  a FiberSpider, e non aveva dispatch. Analisi FiberSpider **NON VERIFICATA**.
+- Commit iniziali del relay `8f5f61f`, report `dac4f4c` e follow-up schema
+  `f5c7376` pubblicati su `origin/pc_ale_swarm`.
 
 ## Follow-up deploy e migrazione DB Lab (2026-12-08)
 
-- Fornito dall'operatore il percorso autorizzato FiberSpider
-  `/home/ragno/apps/photaxon`; nessun accesso di lettura al gestionale e'
-  ancora stato effettuato.
+- Fornito dall'operatore e autorizzato il percorso sorgente FiberSpider
+  `/home/ragno/apps/photaxon`; nessun file del gestionale e' stato letto o
+  modificato.
 - Distribuito il centralino dal commit pubblicato in worktree pulita, backup
   `swarm.backup-cross-db-20261208T172022Z`; tunnel e server MCP ALE riavviati.
 - Il primo `swarm_get_job_result` live ha rivelato che il DB Lab esistente non
@@ -260,6 +256,18 @@ nessun merge o deploy automatico.
   riproduceva un DB legacy. `open_lab_db()` ora assicura la migrazione
   additiva; il test MCP elimina la tabella prima dell'avvio e verifica che
   venga ricreata e che il recupero funzioni.
-- Gate locali sul codice corretto: fmt, test all-targets con il test live AAA
-  disattivato, Clippy e build release superati. Il binario corretto non e'
-  ancora ridistribuito e nessun incarico di analisi e' stato lanciato.
+- Distribuita la correzione `f5c7376` con backup
+  `swarm.backup-lab-migration-20261208T172407Z`; hash release/installato
+  coincidenti. Il tunnel e il processo MCP locale sono stati riavviati.
+- `swarm_get_job_result` ora legge il DB Lab legacy. Check firmato
+  `backend-project/hostname` e dispatch diagnostico del job FiberSpider hanno
+  entrambi restituito `runner_completed`; il secondo ha portato il job a
+  `done`, ma il payload restituito contiene solo lo status, senza findings o
+  riferimenti a file/righe. Inbox ALE vuota; nessun risultato analitico
+  completo e' arrivato a Lia.
+- Il registry MCP restituisce ALE, AAA e RAGNO, non ALEX; nessuna capability
+  MCP disponibile legge il frontend ALEX. La causa GPS e l'eventuale problema
+  di acquisizione browser restano **NON VERIFICATI**.
+- Nessun file, servizio o dato FiberSpider e' stato letto o modificato. Gate
+  locali sul codice corretto: fmt, test all-targets con il test live AAA
+  disattivato, Clippy e build release superati.
