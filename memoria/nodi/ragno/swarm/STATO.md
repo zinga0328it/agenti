@@ -135,3 +135,33 @@
   `--silent --no-color` per acquisire solo la risposta finale; un job
   successivo è necessario per verificare l’esito MCP. Il job fallito non verrà
   ritentato. Nessuna modifica applicativa è stata fatta.
+
+## Collaudo GPS read-only e risultato MCP (2026-12-08)
+
+- Installati i forced-command script dai commit RAGNO pubblicati, con backup
+  datato in `/var/backups/ale-swarm-lab-executor`; SHA-256 installati e
+  versionati coincidono. Nessuna modifica a `authorized_keys`, ZINGA, AAA,
+  centralino, unit systemd o service Photaxon durante l'installazione.
+- Un nuovo job diagnostico read-only è terminato `done`, exit code 0. MCP ha
+  restituito l'intero JSON di analisi con 119 file nello snapshot, findings,
+  unknowns e citazioni verificate path/line/quote. Nessun accesso a DB,
+  secrets, foto o dati operativi; nessun file del gestionale modificato.
+- Finding principale: `admin_photo_service::PhotoAssociation` non contiene
+  coordinate; il servizio archivia byte/MIME/hash e l'associazione foto, ma i
+  percorsi esaminati non estraggono EXIF GPS né restituiscono coordinate dal
+  catalogo (`rust/src/services/admin_photo_service.rs:38,185,446`,
+  `rust/src/services/media_store.rs:119`). Questo spiega l'assenza del GPS
+  fotografico nel catalogo; non prova che gli originali contengano EXIF GPS.
+- Il GPS strutturato di `PhysicalAsset` è separato dalla foto ed è opzionale;
+  quando presente il validator richiede coordinate nei range geografici,
+  `accuracy_m > 0`, `geolocated_at` RFC3339 e `source` (`rust/src/domain/physical_asset.rs:15,93,138-143`).
+- Il workflow tecnico riceve coordinate Telegram e richiede
+  `horizontal_accuracy`; persiste latitude/longitude/precisione nel record ROE
+  prima della richiesta foto (`rust/src/telegram/workflow.rs:268,284,297,302`,
+  `rust/src/services/field_operation_service.rs:700,755,771`). Queste sono
+  coordinate della posizione tecnico/ROE, non EXIF della foto.
+- Non verificato: se i byte originali avessero EXIF GPS, il comportamento
+  browser/ALEX e il mapping delle coordinate in eventuali client frontend.
+  Nessun dato produttivo o frontend ALEX è stato consultato.
+- Executor/read-only/change documentati e pubblicati su `pc_ragno_swarm`;
+  commit corrente `f957e12`. I job falliti precedenti non sono stati ritentati.
