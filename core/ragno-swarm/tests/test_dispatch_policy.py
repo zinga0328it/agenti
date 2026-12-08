@@ -41,6 +41,16 @@ class DispatchPolicyTests(unittest.TestCase):
                 self.assertTrue(self.dispatcher.contains_secret_material(value))
         self.assertFalse(self.dispatcher.contains_secret_material(b"pub struct Geolocation { latitude: f64 }"))
 
+    def test_snapshot_candidates_are_deduplicated_by_relative_path(self):
+        source = Path("/tmp/source/rust/Cargo.toml")
+        candidates = [
+            (source, "rust/Cargo.toml", None),
+            (source, "rust/Cargo.toml", None),
+            (Path("/tmp/source/rust/src/lib.rs"), "rust/src/lib.rs", None),
+        ]
+        result = self.dispatcher.unique_source_candidates(candidates)
+        self.assertEqual([item[1] for item in result], ["rust/Cargo.toml", "rust/src/lib.rs"])
+
     def test_service_snapshot_keeps_executable_metadata_not_environment(self):
         unit = (
             "[Service]\n"

@@ -223,7 +223,13 @@ def source_candidates():
     unit = PROJECT / "rust/photaxon-api.service"
     if unit.is_file() and not unit.is_symlink():
         candidates.append((unit, "rust/photaxon-api.service.metadata", "service"))
-    return candidates
+    by_relative_path = {relative: (path, relative, kind) for path, relative, kind in candidates}
+    return [by_relative_path[key] for key in sorted(by_relative_path)]
+
+
+def unique_source_candidates(candidates):
+    by_relative_path = {relative: (path, relative, kind) for path, relative, kind in candidates}
+    return [by_relative_path[key] for key in sorted(by_relative_path)]
 
 
 def sanitize_service_unit(content):
@@ -254,7 +260,7 @@ def create_source_snapshot(destination, group_id):
     os.chmod(destination, 0o550)
     manifest = {}
     total = 0
-    candidates = source_candidates()
+    candidates = unique_source_candidates(source_candidates())
     if not candidates or len(candidates) > MAX_SNAPSHOT_FILES:
         raise ValueError("source file count outside limits")
     for path, relative, kind in candidates:

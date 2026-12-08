@@ -102,7 +102,7 @@
   backup, apply atomico e restart user-service con rollback se fallisce.
 - Il root del checkout è configurazione host root-owned fuori dal repository;
   non viene pubblicato né incluso nell’envelope dell’incarico.
-- Test locali policy: 8 passano; sintassi Python/Bash verificata. Bwrap
+- Test locali policy: 9 passano; sintassi Python/Bash verificata. Bwrap
   supporta mapping UID/GID non-root e `photaxon-api.service` e' una user unit
   attiva. Non sono ancora installati gli script RAGNO; nessun file del
   gestionale, binario o servizio applicativo e' stato modificato.
@@ -110,3 +110,15 @@
   senza report, installazione con backup dei soli forced-command scripts, un
   dispatch read-only GPS, verifica di output/evidence in MCP. Non invocare
   `change` durante il collaudo diagnostico.
+
+## Correzione snapshot e output (2026-12-08, locale)
+
+- Il dispatch read-only dopo il deploy falliva con `analysis_io_failure` e
+  `errno=17`. Individuata la causa nel duplicato di `rust/Cargo.toml`/
+  `Cargo.lock` raccolto sia dall'albero Rust sia dalla lista esplicita e
+  scritto con `O_EXCL`.
+- Aggiunta deduplicazione per path relativo e test dedicato. Ridotti i limiti
+  stdout/stderr per il trasporto MCP; gli errori evidence/schema ora hanno
+  codici distinti e non sensibili.
+- Fix non ancora committato, pubblicato o distribuito; nessun ulteriore job
+  remoto lanciato. I precedenti job falliti non sono ritentati.
