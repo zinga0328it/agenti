@@ -61,3 +61,29 @@
   -- -D warnings` e riuscito. Broker e chiavi dei test sono simulati.
 - L'integrazione reale ZINGA, i servizi e la rete non sono stati collaudati.
   Nessun commit, push o deploy; resta necessaria la revisione prima dell'uso.
+
+## Diagnosi executor GPS FiberSpider (2026-12-08)
+
+- Eseguito il dispatch firmato read-only sul job autorizzato attraverso il
+  connector esistente. Il runner ha riportato `runner_completed` e il job e'
+  passato a `done`, ma il risultato persistito contiene solo lo status: nessun
+  exit code, output o riferimento file/linea. L'inbox ALE non contiene un
+  report separato. Non e' quindi provato che il sorgente sia stato letto o
+  analizzato.
+- Il check firmato `backend-project/hostname` e' anch'esso terminato con
+  `runner_completed`, senza restituire il valore hostname; prova il trasporto,
+  non un'analisi di progetto.
+- Nel branch RAGNO `Worker::handle` chiama esclusivamente
+  `Adapter::simulate`; `Report` espone solo ID/status/error/revocation. Il
+  comando remoto `swarm-lab-execute`, invocato dal trasporto Lab, non e'
+  versionato nel branch RAGNO disponibile, quindi non posso correggerne o
+  distribuire il contratto di output da questo checkout.
+- Il path FiberSpider e' stato fornito e autorizzato per lettura diagnostica,
+  ma non e' montato localmente; il dispatch remoto non ha restituito evidenze.
+  Codice, service unit e dati produttivi FiberSpider non sono stati letti o
+  modificati. Nessun servizio, chiave, ZINGA, AAA o centralino e' stato
+  modificato.
+- Analisi GPS **NON VERIFICATA**. Per implementare e collaudare un executor
+  reale serve il sorgente versionato o il contratto/deployment autorizzato di
+  `swarm-lab-execute` sul nodo RAGNO, che e' il componente che ha emesso
+  `runner_completed` senza risultato.
