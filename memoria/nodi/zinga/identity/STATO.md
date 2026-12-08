@@ -82,6 +82,25 @@
 - Collaudo challenge: sia la chiave ALE esistente sia la chiave AAA vengono
   rifiutate in preauth. Il collegamento SSH applicativo ZINGA resta bloccato;
   l'account `zinga-identity` originale e stato restaurato dal backup shadow.
+- Causa risolta 2026-12-08: `authorized_keys` era owner root con mode 600.
+  Il processo sshd utente non poteva aprire `/var/lib/zinga-identity/.ssh/authorized_keys`
+  dopo il drop dei privilegi. Correzione verificata:
+  owner `zinga-identity:zinga-identity`, mode 600; backup creato; tre righe,
+  vincoli `from`, restrict e forced command preservati.
+- Fingerprint autorizzati verificati: ALE
+  `SHA256:wF9Wekw9U61tuKlOln3rv7BLYbh0QQCDwyV72kMfzhg`, RAGNO
+  `SHA256:vGBfdDwZZU8FOge43WDhMsa03KGvzcQZ9WQZ8l1o1zA`, AAA
+  `SHA256:epKnIXCwz+w2v7dcAjcW+cv2MsdNfv+qs2TaEuNH9Dw`.
+- Test reali completati: ALE authenticate `issued`, authorize `authorized`,
+  replay `rejected`, revoke `revoked`; AAA challenge, authenticate `issued`,
+  authorize `authorized`, replay `rejected`, revoke `revoked`, post-revoke
+  `rejected`. Questi test provano SSH, challenge, firma, credenziale temporanea,
+  replay e revoca; non provano ancora un permesso LabPermit AAA.
+- Il binario LabPermit live contiene operazioni lab ma il relativo sorgente
+  ZINGA non e presente nelle branch locali o nello storico cercato. Il client
+  ALE LabPermit punta a RAGNO. Non e stato sostituito il binario live e non e
+  stato dichiarato un permesso AAA fino a sorgente riproducibile e test di
+  scope AAA specifico.
 - Il sorgente pubblico di `pc_zinga_identity` implementa challenge,
   authenticate, authorize e revoke, ma nessuna operazione `LabPermit` o
   risposta `LabPermitIssued`. Il client ALE che usa il permesso RAGNO non trova
