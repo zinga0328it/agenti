@@ -1,6 +1,8 @@
 //! Proposed, fail-closed ALE client for the ZINGA identity broker.
 
+mod aaa_lab_permit;
 mod lab_permit;
+pub use aaa_lab_permit::AaaLabPermit;
 pub use lab_permit::LabPermit;
 
 use ed25519_dalek::{Signer, SigningKey};
@@ -247,6 +249,14 @@ enum Request<'a> {
         job: &'a str,
         signature: &'a str,
     },
+    AaaLabPermit {
+        credential: &'a str,
+        nonce: &'a str,
+        specialist: &'a str,
+        operation: &'a str,
+        payload: &'a str,
+        signature: &'a str,
+    },
     Revoke {
         credential: &'a str,
         nonce: &'a str,
@@ -274,6 +284,11 @@ enum Response {
     LabPermitIssued {
         identity: Identity,
         permit: LabPermit,
+        replacement: Option<Issued>,
+    },
+    AaaLabPermitIssued {
+        identity: Identity,
+        permit: AaaLabPermit,
         replacement: Option<Issued>,
     },
     Revoked,

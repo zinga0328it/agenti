@@ -59,6 +59,17 @@
 - Protezioni anti-flood ancora da implementare.
 - Nessuna integrazione nel MCP di produzione.
 
+## LabPermit AAA ricostruito e verificato (2026-12-08)
+
+- Il sorgente originale ZINGA LabPermit non e stato trovato in branch, tag,
+  commit, worktree o backup locali; esiste solo nel binario live.
+- Aggiunto al client ALE `AaaLabPermit`: scope separato da RAGNO, destinazione
+  `aaa`, specialist/operation allowlist, SHA256 payload, scadenza 90 secondi,
+  firma ZINGA verificabile e risposta fail-closed.
+- Ramo `pc_ale_swarm`; cargo fmt/clippy passano per il crate swarm.
+- Nessun deploy o sostituzione del binario live ZINGA; nessun permesso reale
+  viene dichiarato emesso fino al primo incarico autorizzato.
+
 ## Collaudo integrato 06/12/2026
 - MCP locale, ALE, RAGNO e ZINGA: PASS.
 - Comando SSH fisso senza argomenti.
