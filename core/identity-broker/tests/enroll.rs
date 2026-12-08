@@ -1,4 +1,5 @@
-use identity_broker::{Broker, Identity, Kind};
+use ed25519_dalek::{Signer, SigningKey};
+use identity_broker::{challenge_message, request_message, Broker, Error, Identity, Kind};
 use rusqlite::Connection;
 use std::{path::Path, process::Command};
 use tempfile::tempdir;
@@ -131,4 +132,37 @@ fn concurrent_enrollment_has_one_winner() {
         )
         .unwrap();
     assert_eq!(count, 1);
+}
+
+#[test]
+fn aaa_node_identity_enrollment_authentication_and_revocation_are_isolated() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("aaa-broker.sqlite");
+    let seed = rand::random::<[u8; 32]>();
+    let key = SigningKey::from_bytes(&seed);
+    let identity = Identity::new(Kind::Node, "aaa").unwrap();
+    let mut broker = Broker::open(&db).unwrap();
+
+    broker
+        .register(&identity, key.verifying_key().to_bytes())
+        .unwrap();
+    let challenge = broker.challenge(&identity).unwrap();
+    let signature = key.sign(&challenge_message(&challenge)).to_bytes();
+    let issued = broker.authenticate(&challenge, &signature).unwrap();
+    assert!(issued.expires_at > 0);
+
+    let unrelated = Identity::new(Kind::Agent, "aaa").unwrap();
+    assert!(matches!(broker.challenge(&unrelated), Err(Error::Rejected)));
+
+    broker.revoke_identity(&identity).unwrap();
+    assert!(matches!(broker.challenge(&identity), Err(Error::Rejected)));
+    let nonce = [0x5a; 32];
+    let request = b"ale/request/v1\0aaa/read-only-inventory";
+    let signature = key
+        .sign(&request_message(&issued.credential, &nonce, request))
+        .to_bytes();
+    assert!(matches!(
+        broker.authorize_request(&issued.credential, nonce, request, &signature),
+        Err(Error::Rejected)
+    ));
 }

@@ -38,6 +38,18 @@ significa autorizzazione della presidenza o permesso di eseguire un incarico.
 - Il processo fidato registra fuori banda con `Broker::register` l'identita e
   la chiave pubblica Ed25519; non sono ammessi nomi arbitrari o chiavi deboli.
   La registrazione non sostituisce una procedura autenticata di bootstrap.
+
+### Identita nodo AAA
+
+Il nome `aaa` e valido come identita `Kind::Node` e usa lo stesso ciclo di
+challenge, autenticazione, scadenza, rotazione e revoca degli altri nodi.
+La chiave pubblica AAA va registrata localmente dall'amministratore tramite
+`zinga-identity-enroll`; la chiave privata deve essere generata e custodita
+sul nodo AAA e non viene trasferita a ZINGA. Non esiste enrollment remoto o
+bootstrap automatico: prima dell'uso occorrono verifica fuori banda della
+chiave, autorizzazione del titolare e trasporto Yggdrasil fissato. Il test
+automatizzato usa una chiave effimera e SQLite temporaneo e non registra
+l'identita AAA reale.
 - `challenge` genera un nonce casuale, valido cinque minuti. Il possessore
   della chiave privata firma `challenge_message`; `authenticate` verifica la
   firma e consuma atomicamente la challenge, rilasciando una credenziale casuale
@@ -140,7 +152,8 @@ sistema operativo, la credenziale viene azzerata alla distruzione e il suo
   Non e un archivio di audit durevole o anti-manomissione.
 - Ogni apertura limita SQLite a 16384 pagine; database gia piu grandi e
   errori di scrittura, lock, clock o storage negano l'accesso. Il timeout di
-  attesa del lock SQLite e 250 ms. A ogni ammissione si eliminano a lotti
+  attesa del lock SQLite e 2 secondi, per tollerare burst di avvii concorrenti
+  senza attese indefinite. A ogni ammissione si eliminano a lotti
   challenge e credenziali scadute e i nonce delle sole credenziali scadute,
   mai i nonce ancora necessari alla protezione anti-replay. Il limite riguarda
   il database principale, non sostituisce quota e monitoraggio del filesystem

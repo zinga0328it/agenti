@@ -278,7 +278,7 @@ impl Broker {
     }
 
     fn configure(db: &Connection) -> Result<(), Error> {
-        db.busy_timeout(Duration::from_millis(250))?;
+        db.busy_timeout(Duration::from_secs(2))?;
         let max_pages: i64 =
             db.query_row(&format!("PRAGMA max_page_count={MAX_DB_PAGES}"), [], |r| {
                 r.get(0)

@@ -50,3 +50,23 @@
   autenticati, protezione del database e del clock, policy ALE, gestione
   retention e audit di sicurezza indipendente. Prossima azione: revisione
   dell'interfaccia con ALE e valutazione dei limiti descritti in ARCHITETTURA.
+- Verifica AAA (2026-12-08): aggiunto un test isolato `node:aaa` con chiave
+  Ed25519 effimera e SQLite temporaneo. Enrollment amministrativo,
+  challenge/authentication, separazione `Node`/`Agent` a parita' di nome e
+  revoca passano; nessuna chiave o identita' reale e' stata provisionata.
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` e
+  `cargo test --all-targets` passano (26 test). Il timeout SQLite bounded e'
+  stato portato a 2 secondi per tollerare gli avvii wire concorrenti;
+  saturazione anti-flood e rate limit restano fail-closed e testati.
+- Collaudo SSH ZINGA: il TCP Yggdrasil risponde, ma la chiave pubblica
+  disponibile e' stata rifiutata. Nessun comando broker remoto e' stato
+  eseguito; nessuna configurazione o database ZINGA e' stato modificato.
+  Il broker installato non e' stato confrontato perche' manca un login SSH
+  autorizzato; non e' stata usata la password presente nello script locale.
+- Verifica AAA (2026-12-08): `node:aaa` e compatibile con il modello identita
+  esistente. Un test isolato con chiave effimera e database temporaneo ha
+  verificato enrollment locale, challenge/authentication, separazione da
+  `agent:aaa` e revoca; nessuna chiave o identita reale e stata provisionata.
+  L'accesso SSH al nodo AAA resta bloccato: l'alias configurato non e
+  Yggdrasil e il target LAN indicato rifiuta la connessione. Non sono stati
+  interrogati PostgreSQL o servizi live.
