@@ -139,7 +139,8 @@ impl AaaPermitVerifier {
     }
 
     fn validate(&self, permit: &AaaPermit, payload: &[u8], now: i64) -> Result<(), String> {
-        if permit.recipient != "aaa"
+        if permit.sender != "node:ale"
+            || permit.recipient != "aaa"
             || permit.issued_at < 0
             || permit.issued_at > now
             || permit.expires_at <= now
@@ -394,6 +395,18 @@ mod tests {
         let (wrong_node, key) = signed_permit(now, &"cd".repeat(32), "ragno");
         let mut verifier = AaaPermitVerifier::new(key);
         assert!(verifier.verify(&wrong_node, payload).is_err());
+
+        let (mut wrong_sender, key) = signed_permit(now, &"bc".repeat(32), "aaa");
+        wrong_sender.sender = "node:ragno".into();
+        let mut message = AaaPermitVerifier::new(key);
+        use ed25519_dalek::Signer;
+        let key_bytes = ed25519_dalek::SigningKey::from_bytes(&[23; 32]);
+        wrong_sender.signature = hex::encode(
+            key_bytes
+                .sign(&aaa_permit_message(&wrong_sender))
+                .to_bytes(),
+        );
+        assert!(message.verify(&wrong_sender, payload).is_err());
 
         let (expired, key) = signed_permit(now - 100, &"ef".repeat(32), "aaa");
         let mut verifier = AaaPermitVerifier::new(key);
