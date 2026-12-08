@@ -189,3 +189,33 @@ nessun merge o deploy automatico.
   RAGNO `/etc/ale-swarm/lab-zinga-public.key` resta non leggibile tramite
   l'identita' forzata disponibile; la sua corrispondenza col signer resta
   **NON VERIFICATA**. Solo il servizio tunnel utente e' stato riavviato.
+
+## Verifica specialisti e blocchi di completamento (8 dicembre 2026)
+
+- AAA: tutti i 20 specialisti sono stati invocati singolarmente via ChatGPT,
+  con permit ZINGA; ciascuno ha restituito `runner_completed`, `exit_code=0` e
+  `mutates_production=false`. Le prime tre verifiche hardware/Python/PostgreSQL
+  erano gia' state superate in precedenza; i restanti 17 sono stati eseguiti
+  senza ripetizioni. Due richieste inizialmente limitate in un batch concorrente
+  sono riuscite al retry sequenziale.
+- ALE: `agent-codex` e `agent-codex-security` risultano registrati e autenticati.
+  Codex ha completato un probe isolato read-only (`CODEX_READY`). Codex Security
+  e' fallito prima della scansione: Bubblewrap non puo' creare user namespace nel
+  container. Non e' stata indebolita la policy kernel/AppArmor.
+- RAGNO: un solo check firmato `backend-project/hostname` ha terminato
+  `runner_completed`, ma il forced command non ha restituito stdout/hostname.
+  I restanti 14 ruoli sono record/catalogo, non agenti operativi verificati.
+  Il file pubblico RAGNO e la sua corrispondenza col signer ZINGA restano
+  **NON VERIFICATI**.
+- MCP: il binario tunnel installato espone 45 tool e legge separatamente i DB
+  ALE/AAA e RAGNO. La tool discovery ChatGPT continua a riportare 36 tool e solo
+  ALE/AAA; il job lifecycle per l'agent RAGNO fallisce dal connector, mentre il
+  binario tunnel locale lo instrada correttamente. L'azione richiesta al
+  titolare e' riconnettere/aggiornare il connector ALE-SWARM da
+  ChatGPT > Settings > Connectors e verificare la nuova discovery.
+- Onboarding: bootstrap AAA e route ZINGA dispongono di script idempotenti; un
+  manifest unico e testato per aggiungere ogni PC non e' ancora disponibile.
+- Branch pubblicati: ALE `a5205bb`, AAA `b97e258`, ZINGA `1f74a4e`. Il test
+  Codex Security e il ritorno dei dati hostname RAGNO restano bloccati dalle
+  autorizzazioni/runtime sopra indicati; non dichiarare completato l'E2E di
+  tutti i 37 agenti.
