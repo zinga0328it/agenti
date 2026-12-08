@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="420" viewBox="0 0 1280 420" role="img" aria-labelledby="title description">
+<title id="title">ALE SWARM — ChatGPT + MCP</title>
+<desc id="description">Distributed AI orchestration by Servicess.net. Three verified test results: 45 MCP tools, a 119-file diagnostic snapshot and a successful Lean 4 execution.</desc>
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#081524"/><stop offset="1" stop-color="#102c43"/></linearGradient>
+  <linearGradient id="accent"><stop stop-color="#66f4e2"/><stop offset="1" stop-color="#30a8ff"/></linearGradient>
+  <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#79b7d8" stroke-opacity=".055"/></pattern>
+  <radialGradient id="glow"><stop stop-color="#29c5fc" stop-opacity=".22"/><stop offset="1" stop-color="#29c5fc" stop-opacity="0"/></radialGradient>
+</defs>
+<rect width="1280" height="420" rx="18" fill="url(#bg)"/>
+<rect width="1280" height="420" rx="18" fill="url(#grid)"/>
+<rect x="1" y="1" width="1278" height="418" rx="17" fill="none" stroke="#36526a"/>
+<ellipse cx="985" cy="170" rx="300" ry="168" fill="url(#glow)"/>
+<g font-family="Verdana, Arial, sans-serif">
+  <rect x="46" y="35" width="9" height="9" rx="2" fill="#64f4df"/>
+  <text x="66" y="45" fill="#b8cddc" font-size="13" font-weight="bold" letter-spacing="3">SERVICESS.NET  /  INDEPENDENT R&amp;D</text>
+  <text x="42" y="125" font-size="67" font-weight="bold" letter-spacing="-2" fill="#f1f8ff">ALE <tspan fill="url(#accent)">SWARM</tspan></text>
+  <text x="47" y="167" fill="#ecf6fc" font-size="24" font-weight="bold">Distributed AI orchestration</text>
+  <text x="47" y="202" fill="#80dbe8" font-size="20">ChatGPT + MCP  ·  Infrastructure automation</text>
+  <text x="47" y="236" fill="#a0b8cb" font-size="15">Human oversight. Isolated execution. Auditable results.</text>
+  <g stroke="#3bbce1" stroke-width="1.5" fill="none">
+    <path d="M810 80L956 157L1123 80M810 240L956 157L1123 240"/>
+    <circle cx="956" cy="157" r="94" stroke-opacity=".22" stroke-dasharray="3 7"/>
+    <circle cx="956" cy="157" r="68" stroke-opacity=".34"/>
+  </g>
+  <g fill="#112a40" stroke="#357b96">
+    <rect x="746" y="54" width="128" height="52" rx="10"/>
+    <rect x="1059" y="54" width="128" height="52" rx="10"/>
+    <rect x="746" y="214" width="128" height="52" rx="10"/>
+    <rect x="1059" y="214" width="128" height="52" rx="10"/>
+  </g>
+  <g font-size="17" font-weight="bold" fill="#f1f8ff" text-anchor="middle">
+    <text x="810" y="77">ALE</text><text x="1123" y="77">AAA</text>
+    <text x="810" y="237">RAGNO</text><text x="1123" y="237">ZINGA</text>
+  </g>
+  <g font-size="11" fill="#a8c8db" text-anchor="middle">
+    <text x="810" y="93">Development</text><text x="1123" y="93">Services</text>
+    <text x="810" y="253">Diagnostics</text><text x="1123" y="253">Trust broker</text>
+  </g>
+  <path d="M956 99l51 29v58l-51 29-51-29v-58z" fill="#123e52" stroke="#61ecdf" stroke-width="2.5"/>
+  <g text-anchor="middle"><text x="956" y="151" font-size="14" font-weight="bold" fill="#f0fbff">CHATGPT</text><text x="956" y="176" font-size="24" font-weight="bold" fill="#6cece4">MCP</text></g>
+  <path d="M46 289H1234" stroke="#36526a"/>
+  <text x="47" y="310" font-size="11" font-weight="bold" letter-spacing="2" fill="#88b5cd">VERIFIED TESTS / 08 DEC 2026</text>
+  <g>
+    <rect x="46" y="324" width="380" height="68" rx="9" fill="#122b3d" stroke="#284b60"/>
+    <rect x="450" y="324" width="380" height="68" rx="9" fill="#122b3d" stroke="#284b60"/>
+    <rect x="854" y="324" width="380" height="68" rx="9" fill="#122b3d" stroke="#284b60"/>
+    <g fill="#6cece4" font-size="29" font-weight="bold"><text x="65" y="367">45</text><text x="469" y="367">119</text><text x="873" y="367">LEAN 4</text></g>
+    <g fill="#d8e8f1" font-size="13"><text x="135" y="354">MCP tools</text><text x="135" y="373" fill="#9bb9cc">Exposed during the test</text><text x="554" y="354">Files in snapshot</text><text x="554" y="373" fill="#9bb9cc">Read-only diagnostic</text><text x="1015" y="354">Formal proof</text><text x="1015" y="373" fill="#9bb9cc">Build + run passed</text></g>
+  </g>
+</g>
+</svg>
