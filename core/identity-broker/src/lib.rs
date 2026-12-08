@@ -561,18 +561,12 @@ impl Broker {
         signing_key: &SigningKey,
         time: i64,
     ) -> Result<AaaLabAuthorization, Error> {
-        let valid_scope = matches!(
-            (specialist, operation),
-            ("aaa-hardware", "hardware")
-                | ("aaa-services", "services")
-                | ("aaa-postgresql", "postgresql")
-                | ("aaa-python", "python")
-                | ("aaa-yggdrasil", "yggdrasil")
-                | ("aaa-backup", "backup")
-                | ("aaa-security", "security")
-                | ("aaa-application", "application")
-        );
-        if !valid_scope || payload.is_empty() || payload.len() > 8192 {
+        let valid_scope = aaa_lab_permit::valid_scope(specialist, operation);
+        let payload = match aaa_lab_permit::canonical_json_payload(payload) {
+            Some(payload) if payload.len() <= 8192 => payload,
+            _ => return Err(Error::Rejected),
+        };
+        if !valid_scope || payload.is_empty() {
             let tx = self
                 .db
                 .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -581,7 +575,8 @@ impl Broker {
             return Err(Error::Rejected);
         }
 
-        let request = canonical_request("aaa", "execute_aaa_check", specialist.as_bytes(), payload);
+        let request =
+            canonical_request("aaa", "execute_aaa_check", specialist.as_bytes(), &payload);
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -602,7 +597,7 @@ impl Broker {
                 "aaa",
                 specialist,
                 operation,
-                Sha256::digest(payload).as_slice(),
+                Sha256::digest(&payload).as_slice(),
                 time,
                 time.checked_add(aaa_lab_permit::PERMIT_LIFETIME).ok_or(Error::Clock)?,
             ],
@@ -617,7 +612,7 @@ impl Broker {
             "aaa",
             specialist,
             operation,
-            payload,
+            &payload,
             permit_nonce,
             time,
         )

@@ -18,9 +18,9 @@ significa autorizzazione della presidenza o permesso di eseguire un incarico.
   restituisce solo `{"status":"rejected"}`. Errori interni terminano con
   codice non zero senza risposta di successo. Il database e selezionato dal
   launcher tramite `ZINGA_IDENTITY_BROKER_DB`.
-- Le operazioni disponibili sul wire sono esclusivamente `challenge`,
-  `authenticate`, `authorize` e `revoke`. Il comando non espone registrazione,
-  revoca identita o revoca amministrativa di credenziali.
+- Le operazioni disponibili sul wire sono `challenge`, `authenticate`,
+  `authorize`, `aaa_lab_permit` e `revoke`. Il comando non espone
+  registrazione, revoca identita o revoca amministrativa di credenziali.
 - `revoke` vincola la firma alla richiesta canonica `zinga` /
   `revoke_credential` con contesto e payload vuoti; verifica identita,
   credenziale e nonce e revoca nella stessa transazione `IMMEDIATE`.
@@ -35,6 +35,15 @@ significa autorizzazione della presidenza o permesso di eseguire un incarico.
   Rifiuta l'operazione riservata di revoca; il servizio destinatario resta
   responsabile di verificare che la richiesta sia indirizzata a lui e di
   eseguire esattamente i byte firmati.
+- `aaa_lab_permit` accetta solo identita `node:ale`, destinatario `aaa`, una
+  coppia specialista/operazione nell'allowlist dei 20 controlli read-only e un
+  payload JSON canonico entro il limite. La firma usa la credenziale corrente,
+  un nonce casuale e la richiesta completa canonica; il broker emette un
+  `AaaLabPermit` Ed25519 valido 90 secondi, consuma il nonce e ruota la
+  credenziale secondo la policy. Il wire server non esegue il check: ALE
+  inoltra permit e payload all'executor AAA forzato, che verifica firma,
+  scope e anti-replay prima di un argv fisso. Il risultato read-only torna a
+  MCP come JSON strutturato.
 - Il processo fidato registra fuori banda con `Broker::register` l'identita e
   la chiave pubblica Ed25519; non sono ammessi nomi arbitrari o chiavi deboli.
   La registrazione non sostituisce una procedura autenticata di bootstrap.

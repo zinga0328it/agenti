@@ -5,6 +5,37 @@ use sha2::{Digest, Sha256};
 pub const DOMAIN: &[u8] = b"ale-swarm/zinga/aaa/task/v1\0";
 pub const PERMIT_LIFETIME: i64 = 90;
 
+pub fn valid_scope(specialist: &str, operation: &str) -> bool {
+    matches!(
+        (specialist, operation),
+        ("aaa-hardware", "hardware")
+            | ("aaa-boot", "boot")
+            | ("aaa-services", "services")
+            | ("aaa-network", "network")
+            | ("aaa-yggdrasil", "yggdrasil")
+            | ("aaa-edge-network", "edge_network")
+            | ("aaa-identity", "identity")
+            | ("aaa-security", "security")
+            | ("aaa-containers", "containers")
+            | ("aaa-postgresql", "postgresql")
+            | ("aaa-application", "application")
+            | ("aaa-python", "python")
+            | ("aaa-dipendenti-api", "dipendenti_api")
+            | ("aaa-ftth", "ftth")
+            | ("aaa-torciabook", "torciabook")
+            | ("aaa-backup", "backup")
+            | ("aaa-scheduling", "scheduling")
+            | ("aaa-observability", "observability")
+            | ("aaa-updates", "updates")
+            | ("aaa-peripherals", "peripherals")
+    )
+}
+
+pub fn canonical_json_payload(payload: &[u8]) -> Option<Vec<u8>> {
+    let value: serde_json::Value = serde_json::from_slice(payload).ok()?;
+    serde_json::to_vec(&value).ok()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AaaLabPermit {
@@ -64,6 +95,22 @@ pub fn sign_permit(
     Some(permit)
 }
 
+#[cfg(test)]
+mod canonical_payload_tests {
+    use super::*;
+
+    #[test]
+    fn canonical_payload_ignores_property_order_and_whitespace() {
+        let compact = br#"{"check":"python","extra":1}"#;
+        let reordered = br#"{ "extra" : 1, "check" : "python" }"#;
+        assert_eq!(
+            canonical_json_payload(compact).unwrap(),
+            canonical_json_payload(reordered).unwrap()
+        );
+        assert!(canonical_json_payload(br#"{not-json}"#).is_none());
+    }
+}
+
 pub fn verify_permit(
     permit: &AaaLabPermit,
     verifying_key: &VerifyingKey,
@@ -72,6 +119,7 @@ pub fn verify_permit(
 ) -> bool {
     if permit.sender != "node:ale"
         || permit.recipient != "aaa"
+        || !valid_scope(&permit.specialist, &permit.operation)
         || permit.issued_at < 0
         || permit.issued_at > now
         || permit.expires_at <= now
@@ -101,6 +149,38 @@ pub fn verify_permit(
 mod tests {
     use super::*;
     use ed25519_dalek::Signer;
+
+    #[test]
+    fn specialist_scope_allowlist_has_twenty_exact_pairs() {
+        let scopes = [
+            ("aaa-hardware", "hardware"),
+            ("aaa-boot", "boot"),
+            ("aaa-services", "services"),
+            ("aaa-network", "network"),
+            ("aaa-yggdrasil", "yggdrasil"),
+            ("aaa-edge-network", "edge_network"),
+            ("aaa-identity", "identity"),
+            ("aaa-security", "security"),
+            ("aaa-containers", "containers"),
+            ("aaa-postgresql", "postgresql"),
+            ("aaa-application", "application"),
+            ("aaa-python", "python"),
+            ("aaa-dipendenti-api", "dipendenti_api"),
+            ("aaa-ftth", "ftth"),
+            ("aaa-torciabook", "torciabook"),
+            ("aaa-backup", "backup"),
+            ("aaa-scheduling", "scheduling"),
+            ("aaa-observability", "observability"),
+            ("aaa-updates", "updates"),
+            ("aaa-peripherals", "peripherals"),
+        ];
+        assert_eq!(scopes.len(), 20);
+        assert!(scopes
+            .iter()
+            .all(|(specialist, operation)| valid_scope(specialist, operation)));
+        assert!(!valid_scope("aaa-hardware", "services"));
+        assert!(!valid_scope("aaa-unlisted", "hardware"));
+    }
 
     #[test]
     fn aaa_permit_rejects_wrong_recipient_expiry_and_altered_payload() {

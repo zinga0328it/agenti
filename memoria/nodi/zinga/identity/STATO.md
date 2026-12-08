@@ -131,3 +131,33 @@
   L'accesso SSH al nodo AAA resta bloccato: l'alias configurato non e
   Yggdrasil e il target LAN indicato rifiuta la connessione. Non sono stati
   interrogati PostgreSQL o servizi live.
+
+## Aggiornamento route e scope (8 dicembre 2026)
+
+- Verificato il signer originale `/etc/zinga-identity/lab-permit.key`:
+  32 byte, owner `root:zinga-identity`, mode `0640`. Il pubblico derivato
+  coincide con la trust key ALE locale SHA-256 `cf3e6c4e…d57a7daf9`; il seed non
+  e' stato esposto. Il binario legacy LabPermit e' rimasto invariato.
+- Installato il router allowlistato `/usr/local/libexec/zinga-identity-router`
+  con backup di `authorized_keys`; solo il forced command ALE originale e'
+  stato instradato al router. AAA resta su v1 e RAGNO sul legacy forced command;
+  fingerprint e righe AAA/RAGNO sono rimaste invariate.
+- Collaudo live: challenge SSH ALE, emissione LabPermit dal signer originale,
+  verifica firma/TTL nel client e revoca credenziale; RAGNO non e' stato
+  contattato durante questo test. Il check AAA Python e' passato dopo il cambio.
+- Il wire v1 installato ha hash identico al release locale testato; le 20 coppie
+  specialist/operation sono allowlistate nel sorgente e i gate locali passano.
+  Nessun binario ZINGA e' stato sostituito in questo aggiornamento.
+- E' stato eseguito un singolo check RAGNO firmato `backend-project/hostname`
+  tramite il forced command autorizzato; ZINGA ha emesso il permit e il job e'
+  terminato `runner_completed`. L'executor non ha restituito il valore
+  hostname. Il file pubblico `/etc/ale-swarm/lab-zinga-public.key` non e' stato
+  letto: l'identita' RAGNO disponibile e' limitata al forced command.
+- I 20 check AAA firmati via ZINGA sono stati eseguiti individualmente e hanno
+  restituito `runner_completed` con `mutates_production=false`. Due richieste
+  rifiutate durante un batch concorrente sono riuscite una volta ritentate in
+  serie; nessuna chiave o scope e' stato cambiato.
+- La discovery del connector ChatGPT continua a riportare solo ALE e AAA,
+  mentre il server tunnel aggiornato restituisce anche RAGNO. Non e' stato
+  trovato nel tunnel un comando di refresh tool catalog; resta necessaria la
+  riconnessione/refresh del connector dalla UI ChatGPT o dal suo titolare.
