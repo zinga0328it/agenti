@@ -90,8 +90,8 @@ def read_bounded(path, limit):
         value = source.read(limit + 1)
     return value[:limit].decode("utf-8", errors="replace"), len(value) > limit
 
-stdout, stdout_truncated = read_bounded("/tmp/analysis.stdout", 28 * 1024)
-stderr, stderr_truncated = read_bounded("/tmp/analysis.stderr", 4 * 1024)
+stdout, stdout_truncated = read_bounded("/tmp/analysis.stdout", 15 * 1024)
+stderr, stderr_truncated = read_bounded("/tmp/analysis.stderr", 1024)
 result = {
     "exit_code": int(sys.argv[1]),
     "stdout": stdout,
