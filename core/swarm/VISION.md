@@ -11,6 +11,21 @@ Il prodotto non è un semplice connettore MCP né un abbonamento a un chatbot. I
 
 Servicess.net intende operare principalmente come partner tecnologico e operativo delle imprese, mediante partecipazione societaria o accordi formalizzati di partecipazione ai risultati. Il titolare apporta competenze, lavoro, architettura, strumenti e manutenzione, assumendo una parte del rischio imprenditoriale. Il modello non prevede necessariamente un compenso fisso per lo sviluppo: la remunerazione può derivare dagli utili o dai risultati economici concordati. Non si tratta di vendere, affittare o rivendere account AI.
 
+### Ruolo del fondatore: socio fondatore tecnologico e CTO
+
+**CTO — Chief Technology Officer (direttore tecnologico).** Il fondatore di Servicess.net propone di assumere il ruolo di socio fondatore tecnologico e CTO nelle nuove iniziative imprenditoriali concordate con i partner; nelle imprese già costituite, il ruolo sarà quello di socio tecnologico e CTO secondo gli accordi e le nomine effettive.
+
+Il partner imprenditoriale apporta l'idea commerciale, la conoscenza del settore e lo sviluppo del mercato. Il socio tecnologico apporta ricerca e sviluppo, architettura software e hardware, ALE-SWARM, orchestrazione dell'intelligenza artificiale, integrazione dei servizi, sicurezza informatica e direzione tecnica continuativa. Entrambi partecipano alla strategia e alla crescita dell'impresa.
+
+Il modello di remunerazione proposto distingue tre componenti:
+- **Quota societaria:** riconoscimento del contributo tecnologico iniziale e del rischio imprenditoriale, con partecipazione effettiva da definire per iscritto.
+- **Compenso continuativo per la direzione tecnologica:** remunerazione concordata per il ruolo di CTO, l'evoluzione dei sistemi, la manutenzione e il presidio operativo nel lungo periodo.
+- **Partecipazione agli utili:** diritto economico collegato alla quota o agli accordi validamente stipulati, secondo i risultati e le decisioni societarie sulla distribuzione.
+
+La partnership punta a una collaborazione duratura, anziché a una singola vendita di software. Il presidio tecnologico può comprendere automazioni, monitoraggio continuativo e gestione delle emergenze; reperibilità umana, livelli di servizio, responsabilità e costi devono essere definiti contrattualmente. Non si presume una retribuzione vitalizia garantita, un impegno personale ininterrotto H24 o un utile minimo. La durata del ruolo, la maturazione delle quote, il trattamento della proprietà intellettuale, la remunerazione e le condizioni di uscita sono oggetto di accordo tra le parti.
+
+ChatGPT e gli agenti AI sono strumenti di supporto alla direzione tecnologica, non soci giuridici né sostituti della responsabilità professionale umana.
+
 Contributi tecnologici della partnership:
 
 | Componente | Servizio |
