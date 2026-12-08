@@ -54,7 +54,7 @@ exec /usr/bin/bwrap \
   "${mounts[@]}" \
   --bind "$O" /output \
   --proc /proc --dev /dev \
-  --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+  --tmpfs /tmp:rw,noexec,nosuid,size=512m \
   --chdir / \
   /usr/bin/sh -eu -c '
 mkdir -p "$HOME"
@@ -66,8 +66,6 @@ if [ "$mode" = change ]; then cd /work; else cd /source; fi
 socat TCP4-LISTEN:18889,bind=127.0.0.1,reuseaddr,fork \
   UNIX-CONNECT:/bridge/proxy.sock &
 sleep 1
-ulimit -f 256
-
 set +e
 node /opt/ale-swarm/runtime-1.0.121/node_modules/@github/copilot/npm-loader.js \
   --model auto \

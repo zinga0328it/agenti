@@ -96,6 +96,11 @@ class DispatchPolicyTests(unittest.TestCase):
         self.assertIn("READ-ONLY", prompt)
         self.assertIn("Non modificare file", prompt)
 
+    def test_runner_bounds_tmpfs_without_truncating_package_extraction(self):
+        runner = (SCRIPT.parent / "run-job").read_text()
+        self.assertIn("size=512m", runner)
+        self.assertNotIn("ulimit -f 256", runner)
+
     def test_change_requires_active_allowlisted_service_target(self):
         active = types.SimpleNamespace(
             returncode=0,
