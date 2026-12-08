@@ -516,6 +516,17 @@ impl Broker {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub fn audit_aaa_wire_event(&mut self, event: &str) -> Result<(), Error> {
+        let time = now()?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        audit(&tx, time, event, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn authorize_aaa_lab_permit(
         &mut self,
         credential: &Credential,
@@ -562,6 +573,11 @@ impl Broker {
                 | ("aaa-application", "application")
         );
         if !valid_scope || payload.is_empty() || payload.len() > 8192 {
+            let tx = self
+                .db
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            audit(&tx, time, "aaa_lab_permit_scope_rejected", None)?;
+            tx.commit()?;
             return Err(Error::Rejected);
         }
 

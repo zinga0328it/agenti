@@ -229,6 +229,12 @@ fn dispatch(
     frame: &[u8],
     permit_signing_key: Option<&SigningKey>,
 ) -> Result<Response, DispatchError> {
+    if frame
+        .windows(b"aaa_lab_permit".len())
+        .any(|window| window == b"aaa_lab_permit")
+    {
+        let _ = broker.audit_aaa_wire_event("aaa_lab_permit_frame_received");
+    }
     if frame.len() > MAX_FRAME
         || !frame.ends_with(b"\n")
         || frame[..frame.len() - 1].contains(&b'\n')
@@ -307,11 +313,11 @@ fn dispatch(
             let nonce = decode_hex::<32>(&nonce)?;
             let payload = decode_secret_hex(&payload)?;
             let signature = decode_hex::<64>(&signature.0)?;
+            let _ = broker.audit_aaa_wire_event("aaa_lab_permit_request_received");
             let signing_key = if let Some(signing_key) = permit_signing_key {
                 signing_key.clone()
             } else {
                 let private_path = Path::new("/etc/ale-swarm/zinga/aaa-permit-signing.key.hex");
-                let public_path = Path::new("/etc/ale-swarm/zinga/aaa-permit-signing.pub.hex");
                 let metadata = fs::metadata(private_path).map_err(|_| DispatchError::Internal)?;
                 if metadata.permissions().mode() & 0o077 != 0 || !metadata.is_file() {
                     return Err(DispatchError::Internal);
@@ -324,16 +330,9 @@ fn dispatch(
                     .as_slice()
                     .try_into()
                     .map_err(|_| DispatchError::Internal)?;
-                let key = SigningKey::from_bytes(&private_bytes);
-                let public_hex =
-                    fs::read_to_string(public_path).map_err(|_| DispatchError::Internal)?;
-                let public_bytes =
-                    hex::decode(public_hex.trim()).map_err(|_| DispatchError::Internal)?;
-                if public_bytes.as_slice() != key.verifying_key().to_bytes().as_slice() {
-                    return Err(DispatchError::Internal);
-                }
-                key
+                SigningKey::from_bytes(&private_bytes)
             };
+            let _ = broker.audit_aaa_wire_event("aaa_lab_permit_signing_key_loaded");
             let authorization = broker
                 .authorize_aaa_lab_permit(
                     &credential,
@@ -345,6 +344,7 @@ fn dispatch(
                     &signing_key,
                 )
                 .map_err(broker_error)?;
+            let _ = broker.audit_aaa_wire_event("aaa_lab_permit_authorized");
             Ok(Response::AaaLabPermitIssued {
                 identity: authorization.identity.into(),
                 permit: authorization.permit,
