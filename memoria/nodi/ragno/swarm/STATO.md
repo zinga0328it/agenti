@@ -111,7 +111,7 @@
   dispatch read-only GPS, verifica di output/evidence in MCP. Non invocare
   `change` durante il collaudo diagnostico.
 
-## Correzione snapshot e output (2026-12-08, locale)
+## Correzione snapshot e output (2026-12-08)
 
 - Il dispatch read-only dopo il deploy falliva con `analysis_io_failure` e
   `errno=17`. Individuata la causa nel duplicato di `rust/Cargo.toml`/
@@ -120,8 +120,8 @@
 - Aggiunta deduplicazione per path relativo e test dedicato. Ridotti i limiti
   stdout/stderr per il trasporto MCP; gli errori evidence/schema ora hanno
   codici distinti e non sensibili.
-- Fix non ancora committato, pubblicato o distribuito; nessun ulteriore job
-  remoto lanciato. I precedenti job falliti non sono ritentati.
+- Deduplicazione snapshot pubblicata nel commit `74de920` e distribuita con
+  backup; job falliti non ritentati.
 
 ## Parser report Copilot (2026-12-08, locale)
 
@@ -131,5 +131,7 @@
 - Il parser ora consente solo un singolo blocco Markdown `json` completo e
   continua a verificare schema e citazioni contro snapshot/linee. Non accetta
   testo libero o evidenze inventate. Dieci test policy locali passano.
-- Questo fix è ancora locale, non installato; il job fallito non verrà
+- Il primo output Copilot non era JSON puro. Il runner è stato aggiornato con
+  `--silent --no-color` per acquisire solo la risposta finale; un job
+  successivo è necessario per verificare l’esito MCP. Il job fallito non verrà
   ritentato. Nessuna modifica applicativa è stata fatta.

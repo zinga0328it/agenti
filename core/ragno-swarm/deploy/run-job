@@ -71,6 +71,8 @@ node /opt/ale-swarm/runtime-1.0.121/node_modules/@github/copilot/npm-loader.js \
   --model auto \
   --disable-builtin-mcps \
   --secret-env-vars=COPILOT_GITHUB_TOKEN \
+  --silent \
+  --no-color \
   "$@" \
   --no-ask-user \
   -p "$(cat /request.txt)" </dev/null \

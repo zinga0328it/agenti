@@ -64,6 +64,8 @@ come `swarm-lab` senza sudo, shell o accesso al checkout; può usare solo
 `view`, `glob` e `grep`. Il risultato è JSON con exit code, hash dello
 snapshot, file ispezionati e citazioni verificate contro path, linea e testo
 sorgente. Output assente, malformato o senza evidenze non completa il job.
+Il runner usa `--silent --no-color` per acquisire solo la risposta finale;
+questa modalità non sostituisce la validazione stretta dello schema.
 
 Una modifica richiede invece una descrizione JSON firmata con forma esatta:
 

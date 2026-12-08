@@ -100,6 +100,8 @@ class DispatchPolicyTests(unittest.TestCase):
         runner = (SCRIPT.parent / "run-job").read_text()
         self.assertIn("size=512m", runner)
         self.assertNotIn("ulimit -f 256", runner)
+        self.assertIn("--silent", runner)
+        self.assertIn("--no-color", runner)
 
     def test_change_requires_active_allowlisted_service_target(self):
         active = types.SimpleNamespace(
