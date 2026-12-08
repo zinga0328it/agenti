@@ -69,6 +69,21 @@ nessuna credenziale o informazione di accesso è inclusa in questo report.
 - Audit live in `/var/log/aaa-swarm/executor.jsonl`, con timestamp, check,
   SHA256 del payload, exit code e flag read-only; nessun payload o stdout.
 
+### Risoluzione SSH applicativo AAA → ZINGA
+
+- Causa esatta preauth: `authorized_keys` era owner `root:zinga-identity`,
+  mode `600`; `sshd` lo tentava di aprire dopo il drop dei privilegi e riceveva
+  `Permission denied`.
+- Correzione: owner `zinga-identity:zinga-identity`, mode `600`, backup creato,
+  righe ALE/RAGNO/AAA e forced command invariati.
+- Verificato SSH reale AAA→ZINGA: la chiave applicativa ha fingerprint
+  `SHA256:epKnIXCwz+w2v7dcAjcW+cv2MsdNfv+qs2TaEuNH9Dw`.
+- `node:aaa` ha completato: challenge, firma `aaa.pem`, authenticate `issued`,
+  authorize `authorized`, nonce duplicato `rejected`, revoke `revoked` e
+  post-revoke `rejected`.
+- Il drop-in SSH diagnostico e stato rimosso; `sshd -t` passa e log level e
+  tornato INFO.
+
 ### Blocchi live precisi
 
 - Autorizzazione sudo interattiva tentata il 2026-12-08 su AAA e ZINGA con
