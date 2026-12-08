@@ -243,6 +243,7 @@ nessun merge o deploy automatico.
   progetto ALE-SWARM Lab, non a FiberSpider; non e' stato lanciato alcun
   incarico remoto. Analisi FiberSpider **NON VERIFICATA**.
 - Nessuna modifica a FiberSpider o ai suoi dati; nessun test live RAGNO
-  eseguito. Commit del relay ALE: `8f5f61f`; push del branch `pc_ale_swarm`
-  in corso. L'analisi progettuale RAGNO resta bloccata dal worker simulato e
-  dall'assenza del checkout/scope FiberSpider nel percorso disponibile.
+  eseguito. Commit del relay ALE `8f5f61f` e report `dac4f4c` pubblicati su
+  `origin/pc_ale_swarm`. L'analisi progettuale RAGNO resta bloccata dal worker
+  simulato e dall'assenza del checkout/scope FiberSpider nel percorso
+  disponibile.
