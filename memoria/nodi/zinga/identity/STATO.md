@@ -61,6 +61,16 @@
   Ed25519 effimera e SQLite temporaneo. Enrollment amministrativo,
   challenge/authentication, separazione `Node`/`Agent` a parita' di nome e
   revoca passano; nessuna chiave o identita' reale e' stata provisionata.
+- Confronto 2026-12-08: l'account `zinga-identity` esiste, ma l'utente
+  amministrativo `zinga` non dispone di sudo batch. Non sono stati ispezionati
+  authorized_keys root, binario installato, database o unità live. Pertanto
+  binario/hash e forced command effettivi restano un blocco da verificare con
+  privilegi amministrativi autorizzati.
+- Il sorgente pubblico di `pc_zinga_identity` implementa challenge,
+  authenticate, authorize e revoke, ma nessuna operazione `LabPermit` o
+  risposta `LabPermitIssued`. Il client ALE che usa il permesso RAGNO non trova
+  questa interfaccia nel broker ZINGA pubblicato. Non sostituire il binario
+  live con una versione incompatibile né inventare un secondo protocollo.
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` e
   `cargo test --all-targets` passano (26 test). Il timeout SQLite bounded e'
   stato portato a 2 secondi per tollerare gli avvii wire concorrenti;
