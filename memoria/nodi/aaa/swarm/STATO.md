@@ -54,6 +54,21 @@ nessuna credenziale o informazione di accesso è inclusa in questo report.
 - Le identita sono indipendenti: una chiave SSH amministrativa non sostituisce
   la chiave SSH applicativa, e questa non sostituisce `aaa.pem`.
 
+### Collaudo live ALE → AAA
+
+- L'account applicativo `aaa-swarm-executor` e stato creato con shell
+  non-interattiva, chiave SSH ALE dedicata, vincolo IPv6, restrict e forced
+  command `/usr/local/libexec/aaa-swarm-execute`.
+- Verificato `Accepted publickey` da ALE verso AAA; nessun shell interattivo
+  e stato esposto dal canale applicativo.
+- Check reale `python`: Python 3.14.4, exit 0, `mutates_production=false`.
+- Check reale `postgresql`: pg_lsclusters ha riportato quattro cluster; nessuna
+  query SQL, dump, migrazione o modifica; cluster main resta down.
+- Payload arbitrario con chiavi `check/shell` e stato rifiutato
+  `invalid_payload`.
+- Audit live in `/var/log/aaa-swarm/executor.jsonl`, con timestamp, check,
+  SHA256 del payload, exit code e flag read-only; nessun payload o stdout.
+
 ### Blocchi live precisi
 
 - Autorizzazione sudo interattiva tentata il 2026-12-08 su AAA e ZINGA con
