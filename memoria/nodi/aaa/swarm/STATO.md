@@ -8,9 +8,12 @@
 - Aggiunto catalogo con otto competenze e tool MCP di pianificazione
   read-only. Il piano non viene eseguito: crea solo una riga di audit e non
   crea job o connessioni verso AAA.
-- Accesso SSH key-only all'host AAA riuscito per inventario read-only. Accesso
-  SSH diretto via Yggdrasil rifiutato sulla porta documentata; nessun tentativo
-  su porte alternative, nessun bypass.
+- Accesso SSH amministrativo key-only ad AAA verificato: `hostname` ha
+  restituito `aaa-aaa` e `id -un` ha restituito `aaa`. Host key, porta e
+  known_hosts dedicato sono stati forniti al client come impostazioni
+  esclusive; nessuna modifica live è stata effettuata.
+- Accesso SSH diretto via Yggdrasil rifiutato sulla porta documentata; nessun
+  tentativo su porte alternative, nessun bypass.
 - Inventario osservato: Ubuntu 26.04, 8 thread CPU, circa 12 GiB RAM; Yggdrasil
   e servizi applicativi attivi. PostgreSQL 17: tre cluster online, cluster
   `main` down; nessun restart, query dati, backup o modifica eseguiti.
@@ -38,3 +41,11 @@
 
 Nessun servizio è stato riavviato, nessun dato di produzione modificato e
 nessuna credenziale o informazione di accesso è inclusa in questo report.
+
+### Accesso amministrativo ALE → ZINGA
+
+Verificato il 2026-12-08 separatamente dal collegamento ad AAA: `hostname`
+ha restituito `zinga` e `id -un` ha restituito `zinga`. Questo probe conferma
+solo l'accesso amministrativo a ZINGA. Non attesta il protocollo applicativo,
+né challenge, autenticazione, autorizzazione, rotazione, revoca o permessi
+laboratorio di uno sciame.
