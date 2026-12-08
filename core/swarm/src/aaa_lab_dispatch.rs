@@ -203,7 +203,7 @@ pub async fn dispatch(
     let seed: [u8; 32] = output.stdout[16..].try_into().map_err(|_| Error::Denied)?;
     let signing_key = SigningKey::from_bytes(&seed);
 
-    let public: [u8; 32] = std::fs::read(home.join(".config/ale-swarm/lab-v1/zinga_public.key"))
+    let public: [u8; 32] = std::fs::read(home.join(".config/ale-swarm/aaa-v1/zinga_public.key"))
         .map_err(|_| Error::Denied)?
         .try_into()
         .map_err(|_| Error::Denied)?;
