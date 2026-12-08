@@ -3,6 +3,7 @@ use identity_broker::{
     Broker, Challenge, Credential, Error as BrokerError, Identity, IssuedCredential, Kind,
 };
 use serde::{Deserialize, Serialize};
+use std::os::unix::fs::PermissionsExt;
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io::{Read, Write},
@@ -306,7 +307,33 @@ fn dispatch(
             let nonce = decode_hex::<32>(&nonce)?;
             let payload = decode_secret_hex(&payload)?;
             let signature = decode_hex::<64>(&signature.0)?;
-            let signing_key = permit_signing_key.ok_or(DispatchError::Internal)?;
+            let signing_key = if let Some(signing_key) = permit_signing_key {
+                signing_key.clone()
+            } else {
+                let private_path = Path::new("/etc/ale-swarm/zinga/aaa-permit-signing.key.hex");
+                let public_path = Path::new("/etc/ale-swarm/zinga/aaa-permit-signing.pub.hex");
+                let metadata = fs::metadata(private_path).map_err(|_| DispatchError::Internal)?;
+                if metadata.permissions().mode() & 0o077 != 0 || !metadata.is_file() {
+                    return Err(DispatchError::Internal);
+                }
+                let private_hex =
+                    fs::read_to_string(private_path).map_err(|_| DispatchError::Internal)?;
+                let private_bytes =
+                    hex::decode(private_hex.trim()).map_err(|_| DispatchError::Internal)?;
+                let private_bytes: [u8; 32] = private_bytes
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| DispatchError::Internal)?;
+                let key = SigningKey::from_bytes(&private_bytes);
+                let public_hex =
+                    fs::read_to_string(public_path).map_err(|_| DispatchError::Internal)?;
+                let public_bytes =
+                    hex::decode(public_hex.trim()).map_err(|_| DispatchError::Internal)?;
+                if public_bytes.as_slice() != key.verifying_key().to_bytes().as_slice() {
+                    return Err(DispatchError::Internal);
+                }
+                key
+            };
             let authorization = broker
                 .authorize_aaa_lab_permit(
                     &credential,
@@ -315,7 +342,7 @@ fn dispatch(
                     &operation,
                     payload.as_ref(),
                     &signature,
-                    signing_key,
+                    &signing_key,
                 )
                 .map_err(broker_error)?;
             Ok(Response::AaaLabPermitIssued {
@@ -431,14 +458,6 @@ fn run() -> Result<(), ()> {
         }
         Err(_) => return Err(()),
     }
-    let permit_signing_key = match std::env::var("ZINGA_AAA_PERMIT_SIGNING_KEY_HEX") {
-        Ok(hex_key) => {
-            let bytes = hex::decode(hex_key).map_err(|_| ())?;
-            let bytes: [u8; 32] = bytes.as_slice().try_into().map_err(|_| ())?;
-            Some(SigningKey::from_bytes(&bytes))
-        }
-        Err(_) => None,
-    };
     let (sender, receiver) = mpsc::sync_channel(1);
     std::thread::Builder::new()
         .spawn(move || {
@@ -455,8 +474,7 @@ fn run() -> Result<(), ()> {
         .map_err(|_| ())?
         .map_err(|_| ())?;
 
-    let output =
-        response_frame(&mut broker, &frame, permit_signing_key.as_ref()).map_err(|_| ())?;
+    let output = response_frame(&mut broker, &frame, None).map_err(|_| ())?;
     write_output(output)
 }
 
