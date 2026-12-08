@@ -78,3 +78,62 @@
 - 30 test automatici superati.
 - Nessun agente reale avviato.
 - Connettore Lia ancora da aggiornare.
+
+## Richiesta a Lia: MCP uniforme per tutti i PC (2026-12-08)
+
+### Messaggio per Lia / ChatGPT
+
+Progetta e revisiona un connettore MCP uniforme per ALE, AAA, RAGNO e ZINGA.
+L'obiettivo e' aggiungere un nuovo PC allo sciame con una procedura ripetibile
+di registrazione, identita'/trust, capability, executor e test, senza dover
+inventare un adapter manuale diverso ogni volta. Il contratto MCP verso ChatGPT
+deve essere coerente per tutti i nodi: capability elencate, job firmato dove
+richiesto, risultato strutturato restituito alla stessa chat, errori e stato
+del nodo espliciti.
+
+Evidenze verificate l'8 dicembre 2026:
+
+- Il MCP ALE configurato per ChatGPT usa `aaa-swarm.sqlite`: il registry
+  principale elenca ALE e AAA, non RAGNO.
+- Il DB separato `swarm-lab.db`, interrogato tramite server MCP stdio, contiene
+  `RAGNO-89de322e-a631-411d-9d92-7fe033026c43`, progetto `ALE-SWARM - LAB` e
+  15 agenti associati. Questo prova i record/binding, non i processi correnti
+  del PC.
+- `swarm_dispatch_ragno_lab` nel registry MCP principale rifiuta il job prima
+  dell'SSH: il DB principale non ha job/binding RAGNO e manca `SWARM_LAB_SCOPE`.
+- Il test live `lab_signed_roundtrip` e' stato eseguito: ZINGA restituisce
+  `Rejected` mentre ALE richiede `LabPermit`, prima che il trasporto raggiunga
+  RAGNO. Il wire server installato `zinga-identity-v1` supporta il permit AAA,
+  ma non il tipo LabPermit richiesto dal client RAGNO.
+- Il worker disponibile nel branch `pc_ragno_swarm` e' esplicitamente
+  simulato: il catalogo `inventory.rs` elenca 15 ruoli ma dichiara di non
+  verificare filesystem o processi live. Per policy, simulation worker, mock
+  o dry-run non sono test validi di PC/connettori e non vanno eseguiti come
+  sostituti del percorso reale.
+- Il percorso MCP ALE→ZINGA→executor AAA e' invece stato eseguito live con
+  `aaa-python`: permit autorizzato, rotazione credenziale e risultato
+  `Python 3.14.4`, `exit_code=0`, `mutates_production=false` restituito alla
+  chat.
+
+Richieste di analisi per Lia:
+
+1. Proponi un'unica architettura MCP multi-nodo con un registro condiviso e
+   adapter/capability per nodo, senza confondere le trust anchor o i DB
+   separati di AAA, RAGNO e ZINGA.
+2. Indica il contratto ZINGA necessario per uniformare AAA e RAGNO: destinatario,
+   scope, formato permit, rotazione, replay, revoca, timeout e restituzione
+   del risultato; specifica come mantenere distinti i permessi di ciascun PC.
+3. Definisci il bootstrap idempotente per aggiungere un nuovo PC da un manifest
+   dichiarativo (identita', host-key pinning, node ID, capability, executor e
+   policy), senza shell arbitraria e senza registrazioni parziali.
+4. Proponi una migrazione dal DB MCP principale e `swarm-lab.db` separati verso
+   un registry con visibilita' controllata, preservando record e audit.
+5. Elenca i test live read-only necessari e i criteri di successo. Se un
+   endpoint reale non e' disponibile, marcare la verifica `NON VERIFICATA`;
+   non sostituirla con simulazioni.
+
+Vincoli: nessuna shell remota generica; nessuna simulazione usata come test;
+nessuna approvazione automatica delle proposte; nessuna modifica a firewall,
+Docker, Yggdrasil, PostgreSQL o servizi di produzione senza approvazione
+esplicita. Il rapporto puo' essere pubblicato sul branch ALE per revisione;
+nessun merge o deploy automatico.
