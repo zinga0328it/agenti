@@ -108,8 +108,9 @@ L'automazione può preparare configurazioni, orchestrare migrazioni e misurare l
 - Connettore MCP con 36 strumenti esposti; operazioni di sviluppo locale su Einstein separate dal percorso distribuito.
 - Creazione di progetti e cartelle, lettura, scrittura, modifica e ripristino di file; esecuzione Python e test Lean/Lake verificati direttamente tramite MCP.
 - Registro sciame: 15 agenti associati a RAGNO; una precedente esecuzione di laboratorio RAGNO è stata completata. La piena autonomia dei 15 agenti non è attestata.
-- Executor isolato per Codex e Codex Security, documentato nel codice e nel README tecnico; entrambi i profili risultano configurati dal controllo MCP dei metadati. La validità remota delle sessioni e i collaudi agentici completi restano da accertare.
-- Il rapporto di sviluppo documenta 63 test automatici superati, un test remoto ignorato, dry-run Security e health del tunnel; non equivale a una certificazione di sicurezza.
+- Il registro Rust/MCP riconosce il ruolo `AAA`; al 2026-12-08 il nodo AAA non è stato registrato e nessun agente/servizio è stato censito. L'alias SSH disponibile non è Yggdrasil e la connessione read-only al target di rete privata è stata rifiutata; non sono stati provati endpoint alternativi.
+- Executor isolato per Codex e Codex Security disponibile nel container con rete OpenAI allowlist. Il controllo MCP `ale_dev_auth_status` ha riportato entrambi i profili `authenticated=false`; il dry-run Security è riuscito, ma non sono state eseguite deleghe o scansioni reali senza login.
+- I test automatici del repository, il test MCP release, il dry-run Security e il controllo del proxy sono verifiche locali; non equivalgono a una certificazione di sicurezza o al collaudo del gestionale AAA.
 
 **Prossimi traguardi:** collaudo end-to-end degli agenti, gestione completa Git locale e diff, ricerca semantica e indicizzazione, diagnostica e debugger, gestione dipendenze e artefatti, concorrenza e cancellazione dei job, autorizzazioni per cliente, rilascio controllato e riproducibilità, monitoraggio hardware, migrazione e recupero dei nodi. Il consiglio autonomo e la presidenza mensile sono requisiti di governance da completare e collaudare.
 

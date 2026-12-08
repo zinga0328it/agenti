@@ -130,9 +130,9 @@ fn tool_result(result: Result<Value, String>) -> Value {
 
 fn tool_definitions() -> Vec<Value> {
     vec![
-        tool("swarm_list_nodes", "List swarm nodes", "List registered ALE, RAGNO, ZINGA, and LIA nodes.", json!({}), &[]),
+        tool("swarm_list_nodes", "List swarm nodes", "List registered ALE, AAA, RAGNO, ZINGA, and LIA nodes. Registration is a role label and does not attest live reachability.", json!({}), &[]),
         tool("swarm_register_node", "Register a node", "Register one node with a fixed swarm role.", json!({
-            "role": { "type": "string", "enum": ["ALE", "RAGNO", "ZINGA", "LIA"] }
+            "role": { "type": "string", "enum": ["ALE", "AAA", "RAGNO", "ZINGA", "LIA"] }
         }), &["role"]),
         tool("swarm_list_projects", "List projects", "List registered project records.", json!({}), &[]),
         tool("swarm_create_project", "Create a project", "Create a project record; this does not provision infrastructure or deploy anything.", json!({
@@ -364,6 +364,7 @@ async fn call_tool(
         "swarm_register_node" => {
             let role = match required_string(args, "role")? {
                 "ALE" => NodeRole::Ale,
+                "AAA" => NodeRole::Aaa,
                 "RAGNO" => NodeRole::Ragno,
                 "ZINGA" => NodeRole::Zinga,
                 "LIA" => NodeRole::Lia,
@@ -836,6 +837,30 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(invalid_transition["result"]["isError"], true);
+    }
+
+    #[tokio::test]
+    async fn aaa_node_role_is_registered_through_the_existing_mcp_connector() {
+        let db = Database::in_memory().await.unwrap();
+        db.init_schema().await.unwrap();
+        let ragno = RagnoDispatcher::disabled(db.clone());
+        let response = handle_message(
+            &db,
+            &ragno,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 88,
+                "method": "tools/call",
+                "params": {
+                    "name": "swarm_register_node",
+                    "arguments": { "role": "AAA" }
+                }
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response["result"]["isError"], false);
+        assert_eq!(response["result"]["structuredContent"]["role"], "AAA");
     }
 
     #[tokio::test]

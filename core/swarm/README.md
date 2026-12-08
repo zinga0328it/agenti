@@ -34,6 +34,8 @@ cargo run -- mcp --db /percorso/locale/swarm.db
 Il processo usa stdin/stdout come canale MCP; `stdout` contiene solo messaggi
 JSON-RPC. Se `--db` e omesso usa `SWARM_DB_PATH`, oppure `./swarm.db`.
 L'host MCP deve avviare questo comando come server stdio per Lia.
+`swarm_register_node` accetta anche il ruolo `AAA`; il record non certifica
+raggiungibilita' o inventario del nodo.
 
 Il connettore esistente espone 36 tool. Le funzioni swarm mantengono le
 operazioni di coordinamento; i tool `ale_dev_*` operano invece su tutti i
@@ -119,7 +121,7 @@ sono risultati OK. Il binario precedente e il database hanno backup sotto
 
 Verifiche del 2026-12-07: `cargo fmt --all -- --check`,
 `cargo clippy --all-targets -- -D warnings` e `cargo test --all-targets`
-passano (48 test lib, 10 binari, 1 MCP stdio, 4 client ZINGA; un test remoto
+passano (49 test lib, 10 binari, 1 MCP stdio, 4 client ZINGA; un test remoto
 esistente resta ignored). Il test MCP stdio sul release passa. Il container ha
 compilato Rust e Lean/Lake, eseguito test Lean e avviato Python/venv.
 Codex Security dry-run nel container passa; il proxy raggiunge OpenAI

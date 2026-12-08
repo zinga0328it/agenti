@@ -35,6 +35,7 @@ pub use registry::Registry;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeRole {
     Ale,
+    Aaa,
     Ragno,
     Zinga,
     Lia,
@@ -44,6 +45,7 @@ impl std::fmt::Display for NodeRole {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Ale => write!(f, "ALE"),
+            Self::Aaa => write!(f, "AAA"),
             Self::Ragno => write!(f, "RAGNO"),
             Self::Zinga => write!(f, "ZINGA"),
             Self::Lia => write!(f, "LIA"),
