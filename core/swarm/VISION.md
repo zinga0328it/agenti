@@ -108,7 +108,7 @@ L'automazione può preparare configurazioni, orchestrare migrazioni e misurare l
 - Connettore MCP con 36 strumenti esposti; operazioni di sviluppo locale su Einstein separate dal percorso distribuito.
 - Creazione di progetti e cartelle, lettura, scrittura, modifica e ripristino di file; esecuzione Python e test Lean/Lake verificati direttamente tramite MCP.
 - Registro sciame: 15 agenti associati a RAGNO; una precedente esecuzione di laboratorio RAGNO è stata completata. La piena autonomia dei 15 agenti non è attestata.
-- Il registro Rust/MCP riconosce il ruolo `AAA`; al 2026-12-08 il nodo AAA non è stato registrato e nessun agente/servizio è stato censito. L'alias SSH disponibile non è Yggdrasil e la connessione read-only al target di rete privata è stata rifiutata; non sono stati provati endpoint alternativi.
+- Il registro Rust/MCP riconosce il ruolo `AAA`; al 2026-12-08 il nodo AAA non è stato registrato. È riuscita una sessione SSH key-only autorizzata per un inventario strettamente read-only; il percorso SSH diretto Yggdrasil è invece stato rifiutato. Nessun dato PostgreSQL, configurazione o segreto è stato letto e nessun servizio è stato modificato.
 - Executor isolato per Codex e Codex Security disponibile nel container con rete OpenAI allowlist. Il controllo MCP `ale_dev_auth_status` ha riportato entrambi i profili `authenticated=false`; il dry-run Security è riuscito, ma non sono state eseguite deleghe o scansioni reali senza login.
 - I test automatici del repository, il test MCP release, il dry-run Security e il controllo del proxy sono verifiche locali; non equivalgono a una certificazione di sicurezza o al collaudo del gestionale AAA.
 
