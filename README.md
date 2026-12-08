@@ -1,4 +1,17 @@
+<p align="center">
+  <img src="docs/assets/ale-swarm-banner.svg" alt="ALE SWARM — ChatGPT + MCP, orchestrazione AI distribuita" width="100%">
+</p>
+
 # ALE SWARM
+
+<p align="center">
+  <a href="#che-cosè-ale-swarm">Panoramica</a> &nbsp;·&nbsp;
+  <a href="#architettura">Architettura</a> &nbsp;·&nbsp;
+  <a href="#risultati-verificati-non-solo-simulazioni">Collaudi reali</a> &nbsp;·&nbsp;
+  <a href="#applicazioni-per-aziende-e-operatori-tlc">Applicazioni TLC</a> &nbsp;·&nbsp;
+  <a href="#collaborazioni-e-dimostrazioni">Contatti</a>
+</p>
+
 ### Distributed AI orchestration · ChatGPT + MCP · Infrastructure automation
 
 **Dall'idea all'esecuzione: uno sciame di specialisti AI coordinato da ChatGPT, su infrastruttura controllata dall'azienda.**
