@@ -84,6 +84,17 @@ nessuna credenziale o informazione di accesso è inclusa in questo report.
 - Il drop-in SSH diagnostico e stato rimosso; `sshd -t` passa e log level e
   tornato INFO.
 
+### LabPermit AAA sorgente e verifiche
+
+- Implementato nel client AAA il tipo `AaaLabPermit` separato da RAGNO,
+  con destinatario `aaa`, specialist/operation allowlist, payload SHA256,
+  scadenza 90 secondi e verifica Ed25519 ZINGA.
+- Verificatore anti-replay persistente SQLx: nonce consumato atomicamente
+  con insert-or-ignore, sopravvive alla riapertura del database temporaneo.
+- Test AAA: 54 test lib, 10 test binari e 4 ZINGA client passano; la suite
+  include replay persistente e scope recipient/specialist.
+- Il binario live ZINGA non e stato modificato o sostituito.
+
 ### Blocchi live precisi
 
 - Autorizzazione sudo interattiva tentata il 2026-12-08 su AAA e ZINGA con

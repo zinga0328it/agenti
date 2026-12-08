@@ -4,6 +4,7 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
 use std::collections::HashSet;
 use std::process::Stdio;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -97,6 +98,7 @@ pub fn aaa_permit_message(permit: &AaaPermit) -> Vec<u8> {
 pub struct AaaPermitVerifier {
     key: VerifyingKey,
     used_nonces: HashSet<String>,
+    persistent: Option<SqlitePool>,
 }
 
 impl AaaPermitVerifier {
@@ -104,16 +106,39 @@ impl AaaPermitVerifier {
         Self {
             key,
             used_nonces: HashSet::new(),
+            persistent: None,
         }
     }
 
-    pub fn verify(&mut self, permit: &AaaPermit, payload: &[u8]) -> Result<(), String> {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| "System clock unavailable".to_string())?
-            .as_secs();
-        let now = i64::try_from(now).map_err(|_| "System clock out of range".to_string())?;
+    pub async fn open(key: VerifyingKey, path: &std::path::Path) -> Result<Self, String> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("Permit database directory unavailable: {error}"))?;
+        }
+        let url = format!("sqlite://{}?mode=rwc", path.display());
+        let pool = SqlitePoolOptions::new()
+            .max_connections(4)
+            .connect(&url)
+            .await
+            .map_err(|error| format!("Permit database unavailable: {error}"))?;
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS aaa_used_nonces (
+                nonce TEXT PRIMARY KEY,
+                used_at INTEGER NOT NULL,
+                payload_sha256 TEXT NOT NULL
+            )",
+        )
+        .execute(&pool)
+        .await
+        .map_err(|error| format!("Permit replay state unavailable: {error}"))?;
+        Ok(Self {
+            key,
+            used_nonces: HashSet::new(),
+            persistent: Some(pool),
+        })
+    }
 
+    fn validate(&self, permit: &AaaPermit, payload: &[u8], now: i64) -> Result<(), String> {
         if permit.recipient != "aaa"
             || permit.issued_at < 0
             || permit.issued_at > now
@@ -130,18 +155,56 @@ impl AaaPermitVerifier {
             return Err("AAA permit is invalid or out of scope".into());
         }
 
-        if self.used_nonces.contains(&permit.nonce) {
-            return Err("AAA permit nonce was already used".into());
-        }
-
         let signature = hex::decode(&permit.signature)
             .map_err(|_| "AAA permit signature is malformed".to_string())?;
         let signature = Signature::from_slice(&signature)
             .map_err(|_| "AAA permit signature is malformed".to_string())?;
         self.key
             .verify_strict(&aaa_permit_message(permit), &signature)
-            .map_err(|_| "AAA permit signature is invalid".to_string())?;
+            .map_err(|_| "AAA permit signature is invalid".to_string())
+    }
+
+    pub fn verify(&mut self, permit: &AaaPermit, payload: &[u8]) -> Result<(), String> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| "System clock unavailable".to_string())?
+            .as_secs();
+        let now = i64::try_from(now).map_err(|_| "System clock out of range".to_string())?;
+        self.validate(permit, payload, now)?;
+        if self.used_nonces.contains(&permit.nonce) {
+            return Err("AAA permit nonce was already used".into());
+        }
         self.used_nonces.insert(permit.nonce.clone());
+        Ok(())
+    }
+
+    pub async fn verify_persistent(
+        &mut self,
+        permit: &AaaPermit,
+        payload: &[u8],
+    ) -> Result<(), String> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| "System clock unavailable".to_string())?
+            .as_secs();
+        let now = i64::try_from(now).map_err(|_| "System clock out of range".to_string())?;
+        self.validate(permit, payload, now)?;
+        let pool = self
+            .persistent
+            .as_ref()
+            .ok_or_else(|| "AAA permit replay database is unavailable".to_string())?;
+        let result = sqlx::query(
+            "INSERT OR IGNORE INTO aaa_used_nonces(nonce,used_at,payload_sha256) VALUES (?1,?2,?3)",
+        )
+        .bind(&permit.nonce)
+        .bind(now)
+        .bind(&permit.payload_sha256)
+        .execute(pool)
+        .await
+        .map_err(|error| format!("Permit replay state unavailable: {error}"))?;
+        if result.rows_affected() != 1 {
+            return Err("AAA permit nonce was already used".into());
+        }
         Ok(())
     }
 }
@@ -294,6 +357,26 @@ mod tests {
         };
         permit.signature = hex::encode(key.sign(&aaa_permit_message(&permit)).to_bytes());
         (permit, key.verifying_key())
+    }
+
+    #[tokio::test]
+    async fn persistent_aaa_nonce_replay_survives_verifier_reopen() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let payload = br#"{"check":"hardware"}"#;
+        let (permit, key) = signed_permit(now, &"ac".repeat(32), "aaa");
+        let path =
+            std::env::temp_dir().join(format!("ale-aaa-permit-{}.sqlite", uuid::Uuid::new_v4()));
+
+        let mut first = AaaPermitVerifier::open(key, &path).await.unwrap();
+        assert!(first.verify_persistent(&permit, payload).await.is_ok());
+        drop(first);
+
+        let mut reopened = AaaPermitVerifier::open(key, &path).await.unwrap();
+        assert!(reopened.verify_persistent(&permit, payload).await.is_err());
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

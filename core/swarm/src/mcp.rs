@@ -353,9 +353,17 @@ async fn call_tool(
                     .map_err(|_| "ZINGA public key is malformed.".to_string())?;
             let key = ed25519_dalek::VerifyingKey::from_bytes(&public)
                 .map_err(|_| "ZINGA public key is malformed.".to_string())?;
-            let mut verifier = crate::aaa_swarm::AaaPermitVerifier::new(key);
+            let db_path = std::env::var_os("AAA_SWARM_PERMIT_DB")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| {
+                    std::path::PathBuf::from("/var/lib/aaa-swarm/permit-nonces.sqlite")
+                });
+            let mut verifier = crate::aaa_swarm::AaaPermitVerifier::open(key, &db_path)
+                .await
+                .map_err(|message| message.to_string())?;
             verifier
-                .verify(&permit, &payload)
+                .verify_persistent(&permit, &payload)
+                .await
                 .map_err(|message| message.to_string())?;
             let result = crate::aaa_swarm::execute_readonly_check(&check)
                 .await
