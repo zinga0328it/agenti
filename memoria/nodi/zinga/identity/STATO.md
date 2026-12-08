@@ -1,5 +1,12 @@
 # Stato identity broker
 
+- Accesso amministrativo ALE -> ZINGA verificato il 2026-12-08:
+  `hostname` ha restituito `zinga` e `id -un` ha restituito `zinga`.
+  L'esito usa l'accesso amministrativo esistente su porta 2323 con host key
+  dedicata. Non attesta alcun handshake applicativo, challenge, firma Ed25519,
+  credenziale temporanea, rotazione o revoca. Nessuna modifica live, chiave
+  privata o database e stato toccato.
+
 - Implementato `zinga-identity-revoke`: revoca locale tramite
   `Broker::revoke_identity`, senza rate limit wire e senza creare database
   inesistenti. Non espone operazioni amministrative via wire o MCP.
