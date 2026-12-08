@@ -134,6 +134,11 @@ fn tool_definitions() -> Vec<Value> {
         tool("aaa_swarm_plan_inventory", "Plan AAA read-only inventory", "Create an audited, non-executing inventory plan for selected AAA competencies. No command, PostgreSQL query, or service change is performed.", json!({
             "checks": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string", "enum": ["hardware", "services", "postgresql", "python", "yggdrasil", "backup", "security", "application"] } }
         }), &["checks"]),
+        tool("aaa_swarm_execute_readonly_check", "Execute bounded AAA read-only check", "Verify a signed ZINGA AAA permit and execute one fixed read-only check on a process explicitly marked as AAA. Arbitrary commands and production mutations are rejected.", json!({
+            "check": { "type": "string", "enum": ["hardware", "services", "postgresql", "python", "yggdrasil", "backup", "security", "application"] },
+            "permit": { "type": "object" },
+            "payload": { "type": "object" }
+        }), &["check", "permit", "payload"]),
         tool("swarm_list_nodes", "List swarm nodes", "List registered ALE, AAA, RAGNO, ZINGA, and LIA nodes. Registration is a role label and does not attest live reachability.", json!({}), &[]),
         tool("swarm_register_node", "Register a node", "Register one node with a fixed swarm role.", json!({
             "role": { "type": "string", "enum": ["ALE", "AAA", "RAGNO", "ZINGA", "LIA"] }
@@ -316,6 +321,52 @@ async fn call_tool(
                     "ALE".into(),
                     None,
                     "AAA_SWARM_SPECIALISTS_LISTED".into(),
+                    None,
+                    Some(details),
+                )
+                .await
+                .map_err(database_error)?;
+            Ok(result)
+        }
+        "aaa_swarm_execute_readonly_check" => {
+            only_keys(args, &["check", "permit", "payload"])?;
+            if std::env::var("ALE_SWARM_NODE_ROLE").ok().as_deref() != Some("AAA") {
+                return Err("AAA executor requires an explicitly marked AAA process.".to_string());
+            }
+            let check = required_string(args, "check")?.to_string();
+            let permit: crate::aaa_swarm::AaaPermit =
+                serde_json::from_value(args.get("permit").cloned().unwrap_or(Value::Null))
+                    .map_err(|_| "AAA permit is malformed.".to_string())?;
+            let payload = args
+                .get("payload")
+                .cloned()
+                .unwrap_or(Value::Null)
+                .to_string()
+                .into_bytes();
+            let home = std::env::var_os("HOME")
+                .map(std::path::PathBuf::from)
+                .ok_or("HOME is required for the ZINGA public key.".to_string())?;
+            let public: [u8; 32] =
+                std::fs::read(home.join(".config/ale-swarm/lab-v1/zinga_public.key"))
+                    .map_err(|_| "ZINGA public key is unavailable.".to_string())?
+                    .try_into()
+                    .map_err(|_| "ZINGA public key is malformed.".to_string())?;
+            let key = ed25519_dalek::VerifyingKey::from_bytes(&public)
+                .map_err(|_| "ZINGA public key is malformed.".to_string())?;
+            let mut verifier = crate::aaa_swarm::AaaPermitVerifier::new(key);
+            verifier
+                .verify(&permit, &payload)
+                .map_err(|message| message.to_string())?;
+            let result = crate::aaa_swarm::execute_readonly_check(&check)
+                .await
+                .map_err(|message| message.to_string())?;
+            let details = serde_json::to_string(&result)
+                .map_err(|_| "Could not serialize AAA executor result.".to_string())?;
+            crate::Audit::new(db.clone())
+                .log_event(
+                    "AAA".into(),
+                    None,
+                    "AAA_SWARM_READONLY_CHECK_EXECUTED".into(),
                     None,
                     Some(details),
                 )
@@ -826,7 +877,7 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 38);
+        assert_eq!(names.len(), 39);
         assert!(names.contains(&"aaa_swarm_list_specialists"));
         assert!(names.contains(&"aaa_swarm_plan_inventory"));
         assert!(names.contains(&"swarm_dispatch_ragno_lab"));

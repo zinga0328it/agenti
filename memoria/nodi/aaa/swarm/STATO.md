@@ -42,6 +42,30 @@
 Nessun servizio è stato riavviato, nessun dato di produzione modificato e
 nessuna credenziale o informazione di accesso è inclusa in questo report.
 
+### Identita dedicate AAA generate il 2026-12-08
+
+- `id_ed25519_aaa_zinga` e stata generata sul nodo AAA con permessi `0600`;
+  solo la chiave pubblica e stata consegnata fuori dal repository per il
+  registro amministrativo ZINGA.
+- `aaa.pem` e stata generata sul nodo AAA con permessi `0600` come identita
+  applicativa Ed25519 `node:aaa`; la chiave privata non lascia AAA.
+- Il known_hosts dedicato ZINGA e stato installato nella home `aaa` con
+  permessi `0600`.
+- Le identita sono indipendenti: una chiave SSH amministrativa non sostituisce
+  la chiave SSH applicativa, e questa non sostituisce `aaa.pem`.
+
+### Blocchi live precisi
+
+- `aaa` e `zinga` non dispongono di sudo batch; non e stato possibile creare
+  account/forced command, modificare authorized_keys oppure registrare identita
+  nel database broker live.
+- Il sorgente ZINGA pubblicato nel ramo dedicato espone solo challenge,
+  authenticate, authorize e revoke; non implementa `LabPermitIssued` e il
+  permesso RAGNO dell'ALE client non e interoperto dal broker installato.
+- L'esecuzione reale AAA-ZINGA resta non attestata finche' non vengono
+  verificati challenge live, autenticazione `node:aaa`, autorizzazione,
+  rotazione, revoca e un controllo read-only end-to-end.
+
 ### Accesso amministrativo ALE → ZINGA
 
 Verificato il 2026-12-08 separatamente dal collegamento ad AAA: `hostname`
