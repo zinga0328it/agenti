@@ -1,7 +1,11 @@
 //! Local identity broker. The embedding process is the administrative trust boundary.
 //! No network transport, enrollment authorization, or secure key storage is provided.
 
-use ed25519_dalek::{Signature, VerifyingKey};
+pub mod aaa_lab_permit;
+
+pub use aaa_lab_permit::AaaLabPermit;
+
+use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
 use rand::{rngs::OsRng, RngCore};
 use rusqlite::{
     params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
@@ -258,6 +262,11 @@ impl Broker {
              CREATE TABLE IF NOT EXISTS used_nonces (
                  digest BLOB NOT NULL, nonce BLOB NOT NULL,
                  PRIMARY KEY(digest, nonce), FOREIGN KEY(digest) REFERENCES credentials(digest));
+             CREATE TABLE IF NOT EXISTS aaa_permit_nonces (
+                 nonce BLOB PRIMARY KEY, sender TEXT NOT NULL, recipient TEXT NOT NULL,
+                 specialist TEXT NOT NULL, operation TEXT NOT NULL,
+                 payload_sha256 BLOB NOT NULL, issued_at INTEGER NOT NULL,
+                 expires_at INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS audit (
                  id INTEGER PRIMARY KEY, at INTEGER NOT NULL, event TEXT NOT NULL,
                  kind TEXT, name TEXT);
@@ -506,6 +515,115 @@ impl Broker {
         Ok(authorization.identity)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn authorize_aaa_lab_permit(
+        &mut self,
+        credential: &Credential,
+        nonce: [u8; 32],
+        specialist: &str,
+        operation: &str,
+        payload: &[u8],
+        signature: &[u8; 64],
+        signing_key: &SigningKey,
+    ) -> Result<AaaLabAuthorization, Error> {
+        self.authorize_aaa_lab_permit_at(
+            credential,
+            nonce,
+            specialist,
+            operation,
+            payload,
+            signature,
+            signing_key,
+            now()?,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn authorize_aaa_lab_permit_at(
+        &mut self,
+        credential: &Credential,
+        nonce: [u8; 32],
+        specialist: &str,
+        operation: &str,
+        payload: &[u8],
+        signature: &[u8; 64],
+        signing_key: &SigningKey,
+        time: i64,
+    ) -> Result<AaaLabAuthorization, Error> {
+        let valid_scope = matches!(
+            (specialist, operation),
+            ("aaa-hardware", "hardware")
+                | ("aaa-services", "services")
+                | ("aaa-postgresql", "postgresql")
+                | ("aaa-python", "python")
+                | ("aaa-yggdrasil", "yggdrasil")
+                | ("aaa-backup", "backup")
+                | ("aaa-security", "security")
+                | ("aaa-application", "application")
+        );
+        if !valid_scope || payload.is_empty() || payload.len() > 8192 {
+            return Err(Error::Rejected);
+        }
+
+        let request = canonical_request("aaa", "execute_aaa_check", specialist.as_bytes(), payload);
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let authorization = authorize_tx(&tx, credential, nonce, &request, signature, time)?;
+        if authorization.identity.kind != Kind::Node || authorization.identity.name != "ale" {
+            tx.rollback()?;
+            return Err(Error::Rejected);
+        }
+
+        let permit_nonce = random_bytes()?;
+        let permit_nonce_hex = hex::encode(permit_nonce);
+        let inserted = tx.execute(
+            "INSERT OR IGNORE INTO aaa_permit_nonces(nonce,sender,recipient,specialist,operation,payload_sha256,issued_at,expires_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![
+                permit_nonce.as_slice(),
+                "node:ale",
+                "aaa",
+                specialist,
+                operation,
+                Sha256::digest(payload).as_slice(),
+                time,
+                time.checked_add(aaa_lab_permit::PERMIT_LIFETIME).ok_or(Error::Clock)?,
+            ],
+        )?;
+        if inserted != 1 {
+            tx.rollback()?;
+            return Err(Error::Rejected);
+        }
+        let permit = aaa_lab_permit::sign_permit(
+            signing_key,
+            "node:ale",
+            "aaa",
+            specialist,
+            operation,
+            payload,
+            permit_nonce,
+            time,
+        )
+        .ok_or(Error::Rejected)?;
+        if permit_nonce_hex.len() != 64 {
+            tx.rollback()?;
+            return Err(Error::Rejected);
+        }
+        audit(
+            &tx,
+            time,
+            "aaa_lab_permit_issued",
+            Some(&authorization.identity),
+        )?;
+        tx.commit()?;
+        Ok(AaaLabAuthorization {
+            identity: authorization.identity,
+            permit,
+            replacement: authorization.replacement,
+        })
+    }
+
     fn authorize_at(
         &mut self,
         credential: &Credential,
@@ -588,6 +706,13 @@ impl Broker {
 #[derive(Debug)]
 pub struct Authorization {
     pub identity: Identity,
+    pub replacement: Option<IssuedCredential>,
+}
+
+#[derive(Debug)]
+pub struct AaaLabAuthorization {
+    pub identity: Identity,
+    pub permit: AaaLabPermit,
     pub replacement: Option<IssuedCredential>,
 }
 

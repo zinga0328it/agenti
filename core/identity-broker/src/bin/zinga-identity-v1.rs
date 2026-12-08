@@ -1,3 +1,4 @@
+use ed25519_dalek::SigningKey;
 use identity_broker::{
     Broker, Challenge, Credential, Error as BrokerError, Identity, IssuedCredential, Kind,
 };
@@ -92,6 +93,14 @@ enum Request {
         request: SecretText,
         signature: SecretText,
     },
+    AaaLabPermit {
+        credential: SecretText,
+        nonce: String,
+        specialist: String,
+        operation: String,
+        payload: SecretText,
+        signature: SecretText,
+    },
     Revoke {
         credential: SecretText,
         nonce: String,
@@ -113,6 +122,11 @@ enum Response {
     },
     Authorized {
         identity: WireIdentity,
+        replacement: Option<Issued>,
+    },
+    AaaLabPermitIssued {
+        identity: WireIdentity,
+        permit: identity_broker::AaaLabPermit,
         replacement: Option<Issued>,
     },
     Rejected,
@@ -209,7 +223,11 @@ fn valid_canonical_request(request: &[u8]) -> bool {
     cursor == request.len() && text_fields.len() == 2
 }
 
-fn dispatch(broker: &mut Broker, frame: &[u8]) -> Result<Response, DispatchError> {
+fn dispatch(
+    broker: &mut Broker,
+    frame: &[u8],
+    permit_signing_key: Option<&SigningKey>,
+) -> Result<Response, DispatchError> {
     if frame.len() > MAX_FRAME
         || !frame.ends_with(b"\n")
         || frame[..frame.len() - 1].contains(&b'\n')
@@ -276,6 +294,36 @@ fn dispatch(broker: &mut Broker, frame: &[u8]) -> Result<Response, DispatchError
                 replacement: authorization.replacement.map(Into::into),
             })
         }
+        Request::AaaLabPermit {
+            credential,
+            nonce,
+            specialist,
+            operation,
+            payload,
+            signature,
+        } => {
+            let credential = Credential::from_bytes(decode_hex::<32>(&credential.0)?);
+            let nonce = decode_hex::<32>(&nonce)?;
+            let payload = decode_secret_hex(&payload)?;
+            let signature = decode_hex::<64>(&signature.0)?;
+            let signing_key = permit_signing_key.ok_or(DispatchError::Internal)?;
+            let authorization = broker
+                .authorize_aaa_lab_permit(
+                    &credential,
+                    nonce,
+                    &specialist,
+                    &operation,
+                    payload.as_ref(),
+                    &signature,
+                    signing_key,
+                )
+                .map_err(broker_error)?;
+            Ok(Response::AaaLabPermitIssued {
+                identity: authorization.identity.into(),
+                permit: authorization.permit,
+                replacement: authorization.replacement.map(Into::into),
+            })
+        }
         Request::Revoke {
             credential,
             nonce,
@@ -300,8 +348,12 @@ fn current_time() -> Result<i64, DispatchError> {
     i64::try_from(seconds).map_err(|_| DispatchError::Internal)
 }
 
-fn response_frame(broker: &mut Broker, frame: &[u8]) -> Result<Zeroizing<Vec<u8>>, DispatchError> {
-    let response = match dispatch(broker, frame) {
+fn response_frame(
+    broker: &mut Broker,
+    frame: &[u8],
+    permit_signing_key: Option<&SigningKey>,
+) -> Result<Zeroizing<Vec<u8>>, DispatchError> {
+    let response = match dispatch(broker, frame, permit_signing_key) {
         Ok(response) => response,
         Err(DispatchError::Rejected) => Response::Rejected,
         Err(error) => return Err(error),
@@ -379,6 +431,14 @@ fn run() -> Result<(), ()> {
         }
         Err(_) => return Err(()),
     }
+    let permit_signing_key = match std::env::var("ZINGA_AAA_PERMIT_SIGNING_KEY_HEX") {
+        Ok(hex_key) => {
+            let bytes = hex::decode(hex_key).map_err(|_| ())?;
+            let bytes: [u8; 32] = bytes.as_slice().try_into().map_err(|_| ())?;
+            Some(SigningKey::from_bytes(&bytes))
+        }
+        Err(_) => None,
+    };
     let (sender, receiver) = mpsc::sync_channel(1);
     std::thread::Builder::new()
         .spawn(move || {
@@ -395,7 +455,8 @@ fn run() -> Result<(), ()> {
         .map_err(|_| ())?
         .map_err(|_| ())?;
 
-    let output = response_frame(&mut broker, &frame).map_err(|_| ())?;
+    let output =
+        response_frame(&mut broker, &frame, permit_signing_key.as_ref()).map_err(|_| ())?;
     write_output(output)
 }
 
@@ -432,7 +493,7 @@ mod tests {
     }
 
     fn response(broker: &mut Broker, request: &str) -> Response {
-        let output = response_frame(broker, &frame(request))
+        let output = response_frame(broker, &frame(request), None)
             .unwrap_or_else(|error| panic!("internal test error: {error:?}"));
         assert!(output.ends_with(b"\n"));
         serde_json::from_slice(&output).unwrap()
@@ -556,7 +617,7 @@ mod tests {
         let administrative =
             frame(r#"{"op":"revoke_identity","identity":{"kind":"agent","name":"ale_test"}}"#);
         assert!(matches!(
-            response_frame(&mut broker, &administrative)
+            response_frame(&mut broker, &administrative, None)
                 .map(|wire| serde_json::from_slice::<Response>(&wire).unwrap()),
             Ok(Response::Rejected)
         ));
@@ -564,17 +625,115 @@ mod tests {
             r#"{"op":"register","identity":{"kind":"agent","name":"new"},"public_key":"00"}"#,
         );
         assert!(matches!(
-            response_frame(&mut broker, &enrollment)
+            response_frame(&mut broker, &enrollment, None)
                 .map(|wire| serde_json::from_slice::<Response>(&wire).unwrap()),
             Ok(Response::Rejected)
         ));
     }
 
     #[test]
+    fn aaa_lab_permit_wire_rejects_wrong_scope_and_replay() {
+        let (dir, mut broker, _identity, _key) = test_broker();
+        let zinga_key = SigningKey::from_bytes(&[44; 32]);
+        let ale_key = SigningKey::from_bytes(&[45; 32]);
+        let ale = Identity::new(Kind::Node, "ale").unwrap();
+        broker
+            .register(&ale, ale_key.verifying_key().to_bytes())
+            .unwrap();
+
+        let challenge = broker.challenge(&ale).unwrap();
+        let signature = ale_key.sign(&challenge_message(&challenge)).to_bytes();
+        let issued = broker.authenticate(&challenge, &signature).unwrap();
+        let credential = Credential::from_bytes(*issued.credential.as_bytes());
+        let payload = br#"{"check":"python"}"#;
+        let request_nonce = [71; 32];
+        let request = canonical_request("aaa", "execute_aaa_check", b"aaa-python", payload);
+        let signature = ale_key
+            .sign(&request_message(&credential, &request_nonce, &request))
+            .to_bytes();
+
+        let authorized = broker
+            .authorize_aaa_lab_permit(
+                &credential,
+                request_nonce,
+                "aaa-python",
+                "python",
+                payload,
+                &signature,
+                &zinga_key,
+            )
+            .unwrap();
+        assert_eq!(authorized.identity.name, "ale");
+        assert_eq!(authorized.permit.recipient, "aaa");
+        assert_eq!(authorized.permit.specialist, "aaa-python");
+        assert!(identity_broker::aaa_lab_permit::verify_permit(
+            &authorized.permit,
+            &zinga_key.verifying_key(),
+            current_time().unwrap(),
+            payload,
+        ));
+
+        assert!(broker
+            .authorize_aaa_lab_permit(
+                &credential,
+                request_nonce,
+                "aaa-python",
+                "python",
+                payload,
+                &signature,
+                &zinga_key,
+            )
+            .is_err());
+
+        let replay_nonce = [72; 32];
+        let replay_request = canonical_request("aaa", "execute_aaa_check", b"aaa-python", payload);
+        let replay_signature = ale_key
+            .sign(&request_message(
+                &credential,
+                &replay_nonce,
+                &replay_request,
+            ))
+            .to_bytes();
+        assert!(broker
+            .authorize_aaa_lab_permit(
+                &credential,
+                replay_nonce,
+                "aaa-python",
+                "python",
+                payload,
+                &replay_signature,
+                &zinga_key,
+            )
+            .is_ok());
+
+        let wrong_request_nonce = [73; 32];
+        let wrong_request = canonical_request("aaa", "execute_aaa_check", b"aaa-ragno", payload);
+        let wrong_signature = ale_key
+            .sign(&request_message(
+                &credential,
+                &wrong_request_nonce,
+                &wrong_request,
+            ))
+            .to_bytes();
+        assert!(broker
+            .authorize_aaa_lab_permit(
+                &credential,
+                wrong_request_nonce,
+                "aaa-ragno",
+                "python",
+                payload,
+                &wrong_signature,
+                &zinga_key,
+            )
+            .is_err());
+        drop(dir);
+    }
+
+    #[test]
     fn frames_hex_canonical_requests_and_schemas_are_bounded() {
         let (_dir, mut broker, _identity, _key) = test_broker();
         assert!(matches!(
-            dispatch(&mut broker, &vec![b' '; MAX_FRAME + 1]),
+            dispatch(&mut broker, &vec![b' '; MAX_FRAME + 1], None),
             Err(DispatchError::Rejected)
         ));
         assert!(matches!(
@@ -582,7 +741,8 @@ mod tests {
                 &mut broker,
                 &frame(
                     r#"{"op":"challenge","identity":{"kind":"agent","name":"ale_test"},"admin":true}"#
-                )
+                ),
+                None
             ),
             Err(DispatchError::Rejected)
         ));

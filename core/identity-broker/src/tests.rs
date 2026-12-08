@@ -29,6 +29,61 @@ fn login(
         .unwrap()
 }
 
+#[test]
+fn concurrent_duplicate_aaa_lab_permits_have_one_winner() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("broker.sqlite");
+    let mut broker = Broker::open(&db_path).unwrap();
+    let ale = Identity::new(Kind::Node, "ale").unwrap();
+    let ale_key = SigningKey::from_bytes(&[8; 32]);
+    broker
+        .register(&ale, ale_key.verifying_key().to_bytes())
+        .unwrap();
+    let issued = login(&mut broker, &ale, &ale_key, START);
+    let credential_bytes = *issued.credential.as_bytes();
+    let payload = br#"{"check":"python"}"#;
+    let request_nonce = [71; 32];
+    let request = canonical_request("aaa", "execute_aaa_check", b"aaa-python", payload);
+    let signature = ale_key
+        .sign(&request_message(
+            &issued.credential,
+            &request_nonce,
+            &request,
+        ))
+        .to_bytes();
+    let zinga_key = SigningKey::from_bytes(&[55; 32]);
+
+    let barrier = Arc::new(Barrier::new(2));
+    let mut joins = Vec::new();
+    for _ in 0..2 {
+        let db_path = db_path.clone();
+        let barrier = barrier.clone();
+        let zinga_key = zinga_key.clone();
+        joins.push(std::thread::spawn(move || {
+            barrier.wait();
+            let mut broker = Broker::open_existing(db_path).unwrap();
+            let credential = Credential::from_bytes(credential_bytes);
+            broker
+                .authorize_aaa_lab_permit_at(
+                    &credential,
+                    request_nonce,
+                    "aaa-python",
+                    "python",
+                    payload,
+                    &signature,
+                    &zinga_key,
+                    START,
+                )
+                .is_ok()
+        }));
+    }
+    let winners: usize = joins
+        .into_iter()
+        .map(|join| usize::from(join.join().unwrap()))
+        .sum();
+    assert_eq!(winners, 1);
+}
+
 fn request(
     broker: &mut Broker,
     credential: &Credential,

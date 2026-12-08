@@ -101,6 +101,15 @@
   ALE LabPermit punta a RAGNO. Non e stato sostituito il binario live e non e
   stato dichiarato un permesso AAA fino a sorgente riproducibile e test di
   scope AAA specifico.
+- Implementazione LabPermit AAA ricostruita nel sorgente ZINGA: modulo
+  `aaa_lab_permit.rs`, metodo broker transazionale, tabella nonce persistente
+  e variante wire `AaaLabPermitIssued`. Scope separato da RAGNO con chiave
+  signing ZINGA caricata soltanto da env `ZINGA_AAA_PERMIT_SIGNING_KEY_HEX`.
+- Test temporanei: 18 test lib ZINGA, 5 test wire, anti-flood, enrollment e
+  revoke passano. Aggiunti test concorrenza duplicate nonce, destinatario,
+  scadenza, payload alterato e replay.
+- Nessun binario live sostituito. Il nuovo codice richiede una chiave signing
+  ZINGA fuori Git e un deployment esplicito revisionato prima del collaudo live.
 - Il sorgente pubblico di `pc_zinga_identity` implementa challenge,
   authenticate, authorize e revoke, ma nessuna operazione `LabPermit` o
   risposta `LabPermitIssued`. Il client ALE che usa il permesso RAGNO non trova
