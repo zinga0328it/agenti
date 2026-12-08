@@ -130,6 +130,10 @@ fn tool_result(result: Result<Value, String>) -> Value {
 
 fn tool_definitions() -> Vec<Value> {
     vec![
+        tool("aaa_swarm_list_specialists", "List AAA specialists", "List the AAA competence catalog and each specialist's read-only boundary. This does not connect to AAA or start a task.", json!({}), &[]),
+        tool("aaa_swarm_plan_inventory", "Plan AAA read-only inventory", "Create an audited, non-executing inventory plan for selected AAA competencies. No command, PostgreSQL query, or service change is performed.", json!({
+            "checks": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string", "enum": ["hardware", "services", "postgresql", "python", "yggdrasil", "backup", "security", "application"] } }
+        }), &["checks"]),
         tool("swarm_list_nodes", "List swarm nodes", "List registered ALE, AAA, RAGNO, ZINGA, and LIA nodes. Registration is a role label and does not attest live reachability.", json!({}), &[]),
         tool("swarm_register_node", "Register a node", "Register one node with a fixed swarm role.", json!({
             "role": { "type": "string", "enum": ["ALE", "AAA", "RAGNO", "ZINGA", "LIA"] }
@@ -302,6 +306,46 @@ async fn call_tool(
     let broker = Broker::new(db.clone());
 
     match name {
+        "aaa_swarm_list_specialists" => {
+            only_keys(args, &[])?;
+            let result = crate::aaa_swarm::list_specialists();
+            let details = serde_json::to_string(&result)
+                .map_err(|_| "Could not serialize AAA specialist catalog.".to_string())?;
+            crate::Audit::new(db.clone())
+                .log_event(
+                    "ALE".into(),
+                    None,
+                    "AAA_SWARM_SPECIALISTS_LISTED".into(),
+                    None,
+                    Some(details),
+                )
+                .await
+                .map_err(database_error)?;
+            Ok(result)
+        }
+        "aaa_swarm_plan_inventory" => {
+            only_keys(args, &["checks"])?;
+            let checks: Vec<String> = serde_json::from_value(
+                args.get("checks")
+                    .cloned()
+                    .ok_or("Inventory checks are required.")?,
+            )
+            .map_err(|_| "Inventory checks must be an array of known competencies.".to_string())?;
+            let result = crate::aaa_swarm::plan_readonly_inventory(&checks)?;
+            let details = serde_json::to_string(&result)
+                .map_err(|_| "Could not serialize AAA inventory plan.".to_string())?;
+            crate::Audit::new(db.clone())
+                .log_event(
+                    "ALE".into(),
+                    None,
+                    "AAA_SWARM_READONLY_PLAN_CREATED".into(),
+                    None,
+                    Some(details),
+                )
+                .await
+                .map_err(database_error)?;
+            Ok(result)
+        }
         "swarm_submit_proposal" => {
             if args
                 .keys()
@@ -782,7 +826,9 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 36);
+        assert_eq!(names.len(), 38);
+        assert!(names.contains(&"aaa_swarm_list_specialists"));
+        assert!(names.contains(&"aaa_swarm_plan_inventory"));
         assert!(names.contains(&"swarm_dispatch_ragno_lab"));
         assert!(names.contains(&"swarm_dispatch_ragno_simulation"));
         assert!(names.contains(&"ale_dev_write_file"));
@@ -837,6 +883,49 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(invalid_transition["result"]["isError"], true);
+    }
+
+    #[tokio::test]
+    async fn aaa_inventory_plan_is_read_only_audited_and_does_not_create_jobs() {
+        let db = Database::in_memory().await.unwrap();
+        db.init_schema().await.unwrap();
+        let ragno = RagnoDispatcher::disabled(db.clone());
+        let response = handle_message(
+            &db,
+            &ragno,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 89,
+                "method": "tools/call",
+                "params": {
+                    "name": "aaa_swarm_plan_inventory",
+                    "arguments": {"checks": ["hardware", "postgresql", "yggdrasil"]}
+                }
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response["result"]["isError"], false, "{response}");
+        let plan = &response["result"]["structuredContent"];
+        assert_eq!(plan["execution"], "not_started");
+        assert_eq!(plan["plan"].as_array().unwrap().len(), 3);
+        assert!(plan["plan"].as_array().unwrap().iter().all(|task| {
+            task["mode"] == "read_only"
+                && task["mutates_production"] == false
+                && task["human_approval_required"] == false
+        }));
+        let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        let audit: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_log WHERE event_type='AAA_SWARM_READONLY_PLAN_CREATED'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(jobs, 0);
+        assert_eq!(audit, 1);
     }
 
     #[tokio::test]

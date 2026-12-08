@@ -7,6 +7,7 @@
 //! - Yggdrasil/SSH: Comunicazione tra nodi
 //! - Lia: Coordinamento tramite MCP
 
+pub mod aaa_swarm;
 pub mod ale_dev;
 pub mod audit;
 pub mod broker;

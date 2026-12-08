@@ -1,0 +1,40 @@
+# Stato dello sciame AAA
+
+## 2026-12-08
+
+- Branch dedicato: `pc_aaa_swarm`, basato sullo stato ALE verificato; main non
+  modificato.
+- Ruolo `AAA` presente nel registro MCP ALE e testato con SQLite in-memory.
+- Aggiunto catalogo con otto competenze e tool MCP di pianificazione
+  read-only. Il piano non viene eseguito: crea solo una riga di audit e non
+  crea job o connessioni verso AAA.
+- Accesso SSH key-only all'host AAA riuscito per inventario read-only. Accesso
+  SSH diretto via Yggdrasil rifiutato sulla porta documentata; nessun tentativo
+  su porte alternative, nessun bypass.
+- Inventario osservato: Ubuntu 26.04, 8 thread CPU, circa 12 GiB RAM; Yggdrasil
+  e servizi applicativi attivi. PostgreSQL 17: tre cluster online, cluster
+  `main` down; nessun restart, query dati, backup o modifica eseguiti.
+- API Dipendenti: Python 3.14.4, Flask 3.1.3; i moduli top-level esaminati
+  usano `sqlite3.connect`. La relazione dei cluster PostgreSQL con il
+  gestionale richiede ulteriore verifica in ambiente autorizzato.
+- Codex CLI 0.151.0 presente; Codex Security non trovato sul nodo.
+- Non letti file di configurazione o dati DB. Non usati privilegi root.
+- Test mirati del catalogo/planner MCP passati. Nessun test SSH/Yggdrasil,
+  task remoto o test su DB produzione è stato eseguito.
+
+## Blocchi e prossime azioni
+
+1. Richiedere un endpoint SSH AAA raggiungibile via Yggdrasil e relativo
+   host-key pinning; fino ad allora nessun dispatch remoto.
+2. Verificare con il responsabile la mappa API-database e il ruolo dei cluster
+   PostgreSQL, senza leggere righe e senza avviare il cluster `main`.
+3. Creare un ambiente di collaudo separato con backup/restore provati e dati
+   sintetici prima di test applicativi.
+4. Provisionare l'identità `node:aaa` su ZINGA solo dopo approvazione,
+   generazione della chiave privata sul nodo AAA e consegna fuori banda della
+   chiave pubblica all'amministratore ZINGA.
+5. Attivare executor/task assignment solo dopo test autenticazione, audit,
+   messaggistica e verifica risultati su un incarico innocuo read-only.
+
+Nessun servizio è stato riavviato, nessun dato di produzione modificato e
+nessuna credenziale o informazione di accesso è inclusa in questo report.
