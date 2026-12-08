@@ -207,6 +207,11 @@ fn tool_definitions() -> Vec<Value> {
         tool("swarm_ack_message", "Acknowledge a message", "Acknowledge a message that is currently queued.", json!({
             "message_id": { "type": "string", "minLength": 1 }
         }), &["message_id"]),
+        tool("aaa_swarm_dispatch_readonly_check", "Dispatch real AAA read-only check", "Authenticate ALE at ZINGA, request a signed AAA LabPermit and transmit it to the fixed AAA executor over Yggdrasil SSH. No local execution or arbitrary shell.", json!({
+            "job_id": {"type":"string","minLength":1,"maxLength":64},
+            "specialist": {"type":"string","enum":["aaa-hardware","aaa-services","aaa-postgresql","aaa-python","aaa-yggdrasil","aaa-backup","aaa-security","aaa-application"]},
+            "payload": {"type":"object"}
+        }), &["job_id","specialist","payload"]),
         tool("swarm_dispatch_ragno_lab", "Execute signed lab job", "Execute an assigned backend-project laboratory job on RAGNO using a signed ZINGA permit. No production deployment or automatic retry.", json!({
             "job_id": {"type": "string", "maxLength": 64},
             "description": {"type": "string", "maxLength": 4096}
@@ -485,6 +490,16 @@ async fn call_tool(
             .await
             .map(|_| json!({ "status": "acked" }))
             .map_err(database_error),
+        "aaa_swarm_dispatch_readonly_check" => {
+            only_keys(args, &["job_id", "specialist", "payload"])?;
+            let id = required_string(args, "job_id")?.to_string();
+            let specialist = required_string(args, "specialist")?.to_string();
+            let payload = serde_json::to_vec(args.get("payload").ok_or("Payload is required.")?)
+                .map_err(|_| "Invalid payload.")?;
+            crate::aaa_lab_dispatch::dispatch(db, &id, &specialist, &payload)
+                .await
+                .map_err(|error| error.to_string())
+        }
         "swarm_dispatch_ragno_lab" => {
             if args
                 .keys()
@@ -782,7 +797,8 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 36);
+        assert_eq!(names.len(), 37);
+        assert!(names.contains(&"aaa_swarm_dispatch_readonly_check"));
         assert!(names.contains(&"swarm_dispatch_ragno_lab"));
         assert!(names.contains(&"swarm_dispatch_ragno_simulation"));
         assert!(names.contains(&"ale_dev_write_file"));
