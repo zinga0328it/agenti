@@ -60,6 +60,25 @@ valore hostname. Il server MCP tunnel installato vede tre nodi, ma la discovery
 ChatGPT `swarm_list_nodes` e il tool `swarm_create_job` non vedono ancora il DB
 Lab secondario. Il simulatore e' escluso dalle verifiche live.
 
+## Relay MCP cross-database (2026-12-08)
+
+Il registry e i job restano nei rispettivi database. Il relay ALE valida in
+quale database e' registrato ciascun nodo, rifiuta ID ambigui e scrive inbox e
+outbox persistenti nel DB primario in una singola transazione. `receive` legge
+per il nodo destinatario; `ack` aggiorna entrambe le code e accetta retry. Il
+test MCP stdio usa due database temporanei distinti e verifica invio,
+duplicazione idempotente, restart del server, ricezione e ACK ripetuto. E' un
+test locale del centralino, non un test live di un agente RAGNO.
+
+I risultati JSON del dispatch Lab vengono conservati nel DB proprietario del
+job e sono leggibili tramite `swarm_get_job_result`. Il report remoto e'
+limitato a 48 KiB. Al 2026-12-08 il codice RAGNO versionato su
+`pc_ragno_swarm` dichiara il worker `ragno-swarm-worker` esclusivamente
+simulato; il solo adapter read-only non simulato nel dispatcher ALE e' il
+check `backend-project/hostname`. Il progetto del job corrente e' il progetto
+Lab ALE-SWARM, non un checkout FiberSpider; non e' stata avviata un'analisi
+FiberSpider e la capacita progettuale RAGNO resta **NON VERIFICATA**.
+
 ## Aggiungere un PC
 
 1. **Scegliere ruolo e confini.** Registrare il PC come ALE, AAA, RAGNO,

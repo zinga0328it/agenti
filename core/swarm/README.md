@@ -190,6 +190,18 @@ Nessun dispatcher usa queste decisioni come esecuzione automatica.
 - I job richiedono agenti esistenti; i messaggi richiedono mittente e
   destinatario registrati e hanno ACK/fallimento validi solo dallo stato
   accodato.
+- `swarm_send_message` risolve i nodi nei database MCP primario e Lab e
+  persiste outbox/inbox nel relay ALE in una transazione. ID e ruoli restano
+  nei database proprietari; ID duplicati tra registri sono rifiutati. Un
+  `message_id` canonico opzionale consente retry idempotenti; ACK aggiorna
+  inbox/outbox ed e' ripetibile. La ricezione continua a supportare i messaggi
+  legacy locali.
+- I risultati del dispatch Lab sono conservati come JSON limitato nel database
+  del job e restituiti da `swarm_get_job_result`; questo migliora il trasporto,
+  ma non attesta che il worker RAGNO sappia analizzare un progetto.
+- Il worker versionato su `pc_ragno_swarm` resta esplicitamente simulato. Il
+  controllo RAGNO autorizzato nel codice MCP e' limitato a `backend-project`
+  / `hostname`; l'analisi progettuale reale non e' verificata.
 - Le transizioni job restano condizionate allo stato precedente; i lock
   rifiutano TTL non positivi e rilascio da proprietari diversi o ripetuti.
 - Una credenziale revocata/non esistente non puo essere revocata di nuovo;

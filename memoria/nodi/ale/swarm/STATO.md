@@ -219,3 +219,28 @@ nessun merge o deploy automatico.
   Codex Security e il ritorno dei dati hostname RAGNO restano bloccati dalle
   autorizzazioni/runtime sopra indicati; non dichiarare completato l'E2E di
   tutti i 37 agenti.
+
+## Correzione relay cross-database (2026-12-08, verificata localmente)
+
+- Riprodotto `swarm_send_message` ALE→RAGNO: ALE e' nel DB primario, RAGNO e
+  il job `backend-project` nel DB Lab; il broker legacy cercava entrambi i nodi
+  nel DB primario e restituiva `RowNotFound` prima dell'inserimento.
+- Aggiunto un relay inbox/outbox persistente nel DB ALE. La risoluzione dei
+  nodi controlla entrambi i registry e rifiuta identita' duplicate; send,
+  receive e ACK sono instradati, l'ACK e il retry con `message_id` sono
+  idempotenti, e i messaggi legacy restano compatibili.
+- I risultati Lab sono persistiti nel DB che possiede il job e restituiti
+  completi da `swarm_get_job_result`; limite di trasporto 48 KiB e persistenza
+  64 KiB.
+- Verifica locale: test MCP stdio su due DB temporanei distinti; invio,
+  retry, restart del server, ricezione, ACK ripetuto e recupero di un risultato
+  strutturato passano. `cargo test --all-targets` (con
+  `SWARM_AAA_LIVE_TEST` rimosso) passa: 59 test lib, 10 CLI, 1 MCP stdio e 4
+  client ZINGA; 2 test Lab live restano ignored. Fmt, Clippy e build release
+  passano. I test locali non attestano un executor RAGNO reale.
+- Blocco: `origin/pc_ragno_swarm` dichiara il worker simulato e il codice
+  presente non implementa analisi progettuale. Il job operativo punta al
+  progetto ALE-SWARM Lab, non a FiberSpider; non e' stato lanciato alcun
+  incarico remoto. Analisi FiberSpider **NON VERIFICATA**.
+- Nessuna modifica a FiberSpider o ai suoi dati; nessun test live RAGNO
+  eseguito. Commit e push del solo relay ALE da registrare dopo revisione.

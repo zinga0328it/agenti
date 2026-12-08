@@ -3,6 +3,8 @@ use chrono::Utc;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+const MAX_JOB_RESULT_BYTES: usize = 64 * 1024;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scope {
@@ -106,7 +108,12 @@ pub async fn reserve(
     Ok(payload)
 }
 
-async fn finish(db: &Database, id: &str, status: &str) -> Result<(), Error> {
+async fn finish(
+    db: &Database,
+    id: &str,
+    status: &str,
+    result: &serde_json::Value,
+) -> Result<(), Error> {
     let state = match status {
         "runner_completed" => Some("done"),
         "execution_failed"
@@ -118,6 +125,10 @@ async fn finish(db: &Database, id: &str, status: &str) -> Result<(), Error> {
         "duplicate_or_conflict" | "outcome_unknown" => None,
         _ => return Err(Error::Denied),
     };
+    let result_json = serde_json::to_string(result)?;
+    if result_json.len() > MAX_JOB_RESULT_BYTES {
+        return Err(Error::Denied);
+    }
 
     let now = Utc::now().to_rfc3339();
     let mut tx = db.pool().begin().await?;
@@ -151,6 +162,16 @@ async fn finish(db: &Database, id: &str, status: &str) -> Result<(), Error> {
             return Err(Error::Denied);
         }
     }
+
+    sqlx::query(
+        "INSERT INTO job_results (job_id, executor, result_json, recorded_at)
+         VALUES (?, 'ragno_lab', ?, ?)",
+    )
+    .bind(id)
+    .bind(result_json)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await?;
 
     tx.commit().await?;
     Ok(())
@@ -193,13 +214,14 @@ pub async fn dispatch(
         Err(_) => ("authorization_failed", None),
     };
 
-    finish(db, id, status).await?;
-
-    Ok(serde_json::json!({
+    let result = serde_json::json!({
         "job_id": id,
         "status": status,
         "executor_result": executor_result
-    }))
+    });
+    finish(db, id, status, &result).await?;
+
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -246,8 +268,22 @@ mod tests {
         assert!(d.complete_job(id).await.is_err());
         assert!(d.fail_job(id).await.is_err());
 
-        finish(&db, id, "runner_completed").await.unwrap();
+        let result = serde_json::json!({
+            "status": "runner_completed",
+            "executor_result": { "read_only": true }
+        });
+        finish(&db, id, "runner_completed", &result).await.unwrap();
 
         assert_eq!(d.get_job(id).await.unwrap().unwrap().state, "done");
+        let persisted: String =
+            sqlx::query_scalar("SELECT result_json FROM job_results WHERE job_id=?")
+                .bind(id)
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&persisted).unwrap(),
+            result
+        );
     }
 }

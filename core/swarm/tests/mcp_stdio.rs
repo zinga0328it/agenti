@@ -19,7 +19,6 @@ fn request(
     });
     writeln!(stdin, "{message}").unwrap();
     stdin.flush().unwrap();
-
     let mut line = String::new();
     stdout.read_line(&mut line).unwrap();
     assert!(!line.is_empty(), "server closed stdout before responding");
@@ -193,6 +192,43 @@ async fn stdio_server_supports_mcp_and_swarm_job_lifecycle() {
         .unwrap()
         .iter()
         .any(|specialist| specialist["agent_id"] == lab_agent.id));
+    let lab_job = call_tool(
+        &mut stdin,
+        &mut stdout,
+        32,
+        "swarm_create_job",
+        json!({ "agent_id": lab_agent.id }),
+    );
+    call_tool(
+        &mut stdin,
+        &mut stdout,
+        33,
+        "swarm_assign_job",
+        json!({ "job_id": lab_job["id"], "agent_id": lab_agent.id }),
+    );
+    let stored_result = json!({
+        "status": "runner_completed",
+        "executor_result": { "test_fixture": "persisted-json" }
+    });
+    let result_db = Database::new(&lab_database).await.unwrap();
+    sqlx::query(
+        "INSERT INTO job_results (job_id, executor, result_json, recorded_at)
+         VALUES (?, 'ragno_lab', ?, 'now')",
+    )
+    .bind(lab_job["id"].as_str().unwrap())
+    .bind(serde_json::to_string(&stored_result).unwrap())
+    .execute(result_db.pool())
+    .await
+    .unwrap();
+    drop(result_db);
+    let fetched_job = call_tool(
+        &mut stdin,
+        &mut stdout,
+        34,
+        "swarm_get_job_result",
+        json!({ "job_id": lab_job["id"] }),
+    );
+    assert_eq!(fetched_job["executor_result"], stored_result);
     let lab_check = request(
         &mut stdin,
         &mut stdout,
@@ -335,7 +371,103 @@ async fn stdio_server_supports_mcp_and_swarm_job_lifecycle() {
         json!({ "message_id": messages["message_id"] }),
     );
 
+    let cross_database_message = call_tool(
+        &mut stdin,
+        &mut stdout,
+        24,
+        "swarm_send_message",
+        json!({
+            "from_node_id": source_node["id"],
+            "to_node_id": lab_node.id,
+            "msg_type": "TASK",
+            "payload": "Read-only project analysis",
+            "message_id": "msg-11111111-1111-4111-8111-111111111111"
+        }),
+    );
+    let duplicate_cross_database_message = call_tool(
+        &mut stdin,
+        &mut stdout,
+        25,
+        "swarm_send_message",
+        json!({
+            "from_node_id": source_node["id"],
+            "to_node_id": lab_node.id,
+            "msg_type": "TASK",
+            "payload": "Read-only project analysis",
+            "message_id": "msg-11111111-1111-4111-8111-111111111111"
+        }),
+    );
+    assert_eq!(duplicate_cross_database_message["duplicate"], true);
+
     drop(stdin);
+    drop(stdout);
+    assert!(child.wait().unwrap().success());
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_swarm"))
+        .args(["mcp", "--db", database.to_str().unwrap()])
+        .env_remove("SWARM_RAGNO_CONFIG")
+        .env("SWARM_LAB_DB_PATH", &lab_database)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    request(
+        &mut stdin,
+        &mut stdout,
+        27,
+        "initialize",
+        json!({ "protocolVersion": "2025-06-18" }),
+    );
+    writeln!(
+        stdin,
+        "{}",
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
+    )
+    .unwrap();
+    stdin.flush().unwrap();
+
+    let cross_database_received = call_tool(
+        &mut stdin,
+        &mut stdout,
+        28,
+        "swarm_receive_message",
+        json!({ "to_node_id": lab_node.id }),
+    );
+    assert_eq!(
+        cross_database_received["id"],
+        cross_database_message["message_id"]
+    );
+    call_tool(
+        &mut stdin,
+        &mut stdout,
+        29,
+        "swarm_ack_message",
+        json!({ "message_id": cross_database_message["message_id"] }),
+    );
+    let duplicate_ack = call_tool(
+        &mut stdin,
+        &mut stdout,
+        30,
+        "swarm_ack_message",
+        json!({ "message_id": cross_database_message["message_id"] }),
+    );
+    assert_eq!(duplicate_ack["duplicate"], true);
+    assert_eq!(
+        call_tool(
+            &mut stdin,
+            &mut stdout,
+            31,
+            "swarm_receive_message",
+            json!({ "to_node_id": lab_node.id }),
+        )["value"],
+        Value::Null
+    );
+
+    drop(stdin);
+    drop(stdout);
     let status = child.wait().unwrap();
     assert!(status.success());
 

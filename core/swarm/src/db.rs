@@ -106,6 +106,49 @@ impl Database {
         .await?;
 
         sqlx::query(
+            "CREATE TABLE IF NOT EXISTS message_outbox (
+                message_id TEXT PRIMARY KEY,
+                from_node_id TEXT NOT NULL,
+                from_database TEXT NOT NULL,
+                to_node_id TEXT NOT NULL,
+                to_database TEXT NOT NULL,
+                msg_type TEXT NOT NULL CHECK(msg_type IN ('TASK', 'STATUS', 'RESULT', 'ERROR')),
+                payload TEXT CHECK(payload IS NULL OR length(payload) <= 16384),
+                created_at TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('sent', 'acked')),
+                delivered_at TEXT NOT NULL,
+                acked_at TEXT
+            )",
+        )
+        .execute(&self.pool)
+        .await?;
+
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS message_inbox (
+                message_id TEXT PRIMARY KEY,
+                from_node_id TEXT NOT NULL,
+                from_database TEXT NOT NULL,
+                to_node_id TEXT NOT NULL,
+                to_database TEXT NOT NULL,
+                msg_type TEXT NOT NULL CHECK(msg_type IN ('TASK', 'STATUS', 'RESULT', 'ERROR')),
+                payload TEXT CHECK(payload IS NULL OR length(payload) <= 16384),
+                created_at TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('sent', 'acked')),
+                acked_at TEXT,
+                FOREIGN KEY(message_id) REFERENCES message_outbox(message_id)
+            )",
+        )
+        .execute(&self.pool)
+        .await?;
+
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS message_inbox_recipient_status_created
+             ON message_inbox(to_node_id, status, created_at, message_id)",
+        )
+        .execute(&self.pool)
+        .await?;
+
+        sqlx::query(
             "CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY,
                 agent_id TEXT NOT NULL,
@@ -154,6 +197,8 @@ impl Database {
         )
         .execute(&self.pool)
         .await?;
+
+        self.ensure_job_results_schema().await?;
 
         sqlx::query(
             "CREATE TABLE IF NOT EXISTS audit_log (
@@ -247,6 +292,21 @@ impl Database {
         .execute(&self.pool)
         .await?;
 
+        Ok(())
+    }
+
+    pub async fn ensure_job_results_schema(&self) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS job_results (
+                job_id TEXT PRIMARY KEY,
+                executor TEXT NOT NULL CHECK(executor IN ('ragno_lab')),
+                result_json TEXT NOT NULL CHECK(length(result_json) <= 65536),
+                recorded_at TEXT NOT NULL,
+                FOREIGN KEY(job_id) REFERENCES jobs(id)
+            )",
+        )
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 }

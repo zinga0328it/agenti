@@ -126,3 +126,29 @@ retention, rate limiting, audit indipendente e collaudo SSH end-to-end.
 L'adattatore temporaneo dei test non e un servizio distribuibile. Le prove
 simulate non dimostrano raggiungibilita Yggdrasil, policy di firewall,
 autorizzazioni SSH o sicurezza operativa.
+
+## Relay MCP cross-database (2026-12-08)
+
+Il DB ALE resta il relay durevole; il DB Lab conserva separatamente nodi,
+agenti, binding e job RAGNO. Prima dell'invio il centralino risolve mittente e
+destinatario in entrambi i registri e rifiuta un node ID presente in entrambi.
+Outbox e inbox sono scritti atomicamente nel DB ALE con l'identificativo del
+database proprietario; non vengono copiati o fusi i record d'identita. La
+ricezione valida il nodo destinatario e legge la inbox; l'ACK aggiorna inbox e
+outbox nella stessa transazione. `message_id` canonici opzionali rendono
+idempotenti i retry; gli ACK ripetuti sono idempotenti. I messaggi legacy
+restano leggibili e ACKabili dal DB locale.
+
+I dispatch Lab conservano il risultato JSON completo, entro 64 KiB, nel DB del
+job; il trasporto SSH accetta risposte fino a 48 KiB. `swarm_get_job_result`
+restituisce risultato, stato Lab e campi completi disponibili del dispatch
+RAGNO.
+
+Questi cambiamenti hanno superato test locali con DB temporanei separati,
+restart MCP e ACK/retry. Non provano l'esecuzione di un agente reale. Il branch
+RAGNO esaminato definisce `ragno-swarm-worker` come simulatore; il dispatcher
+MCP consente solo il check read-only `backend-project/hostname`. Il job
+operativo osservato e' assegnato al progetto ALE-SWARM Lab, senza dispatch,
+mentre il codice e il percorso autorizzato FiberSpider non sono disponibili
+in questo checkout. L'analisi progettuale reale resta **NON VERIFICATA**;
+nessuna simulazione e' stata usata come prova.

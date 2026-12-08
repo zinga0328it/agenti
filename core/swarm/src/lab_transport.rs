@@ -2,6 +2,8 @@ use crate::zinga::Error;
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+const MAX_EXECUTOR_RESPONSE_BYTES: usize = 48 * 1024;
+
 pub async fn execute(home: &Path, envelope: &[u8]) -> Result<String, Error> {
     if !home.is_absolute() || envelope.len() > 20000 {
         return Err(Error::Invalid);
@@ -57,12 +59,12 @@ pub async fn execute(home: &Path, envelope: &[u8]) -> Result<String, Error> {
             .stdout
             .take()
             .ok_or(Error::Unavailable)?
-            .take(1025)
+            .take((MAX_EXECUTOR_RESPONSE_BYTES + 1) as u64)
             .read_to_end(&mut out)
             .await
             .map_err(|_| Error::Unavailable)?;
 
-        if out.len() > 1024 {
+        if out.len() > MAX_EXECUTOR_RESPONSE_BYTES {
             return Err(Error::Protocol);
         }
 

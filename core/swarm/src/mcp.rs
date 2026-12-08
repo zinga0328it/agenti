@@ -15,6 +15,26 @@ const MAX_MESSAGE_LENGTH: usize = 16 * 1024;
 const MESSAGE_TYPES: &[&str] = &["TASK", "STATUS", "RESULT", "ERROR"];
 const AI_AGENT_PROJECT_ID: &str = "project-ai-specialists";
 const AI_AGENT_PROJECT_NAME: &str = "ALE AI Specialists";
+type InboxMessageRow = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    String,
+    Option<String>,
+    String,
+);
+type RagnoDispatchRow = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+    Option<String>,
+);
 const AI_AGENT_ROLES: &[(&str, &str, &str)] = &[
     ("codex", "Codex", "ale_dev_delegate"),
     ("codex-security", "Codex Security", "ale_dev_security_scan"),
@@ -234,7 +254,8 @@ fn tool_definitions() -> Vec<Value> {
             "from_node_id": { "type": "string", "minLength": 1 },
             "to_node_id": { "type": "string", "minLength": 1 },
             "msg_type": { "type": "string", "enum": MESSAGE_TYPES },
-            "payload": { "type": ["string", "null"], "maxLength": MAX_MESSAGE_LENGTH }
+            "payload": { "type": ["string", "null"], "maxLength": MAX_MESSAGE_LENGTH },
+            "message_id": { "type": "string", "maxLength": 40, "pattern": "^msg-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" }
         }), &["from_node_id", "to_node_id", "msg_type"]),
         tool("swarm_receive_message", "Receive a swarm message", "Read the oldest unacknowledged message for a registered node.", json!({
             "to_node_id": { "type": "string", "minLength": 1 }
@@ -619,26 +640,194 @@ async fn db_for_job(db: &Database, id: &str) -> Result<Database, String> {
     Err("Job does not exist in an MCP-connected database.".into())
 }
 
-async fn db_for_node(db: &Database, id: &str) -> Result<(Database, String), String> {
+struct NodeLocation {
+    database: Database,
+    store: &'static str,
+    role: String,
+}
+
+async fn locate_node(db: &Database, id: &str) -> Result<NodeLocation, String> {
     let main_role: Option<String> = sqlx::query_scalar("SELECT role FROM nodes WHERE id=?")
         .bind(id)
         .fetch_optional(db.pool())
         .await
         .map_err(database_error)?;
-    if let Some(role) = main_role {
-        return Ok((db.clone(), role));
-    }
-    if let Some(lab_db) = open_lab_db().await? {
-        let lab_role: Option<String> = sqlx::query_scalar("SELECT role FROM nodes WHERE id=?")
+    let lab_db = open_lab_db().await?;
+    let lab_role = if let Some(lab_db) = &lab_db {
+        sqlx::query_scalar("SELECT role FROM nodes WHERE id=?")
             .bind(id)
             .fetch_optional(lab_db.pool())
             .await
-            .map_err(database_error)?;
-        if let Some(role) = lab_role {
-            return Ok((lab_db, role));
+            .map_err(database_error)?
+    } else {
+        None
+    };
+
+    match (main_role, lab_db, lab_role) {
+        (Some(role), None, _) => Ok(NodeLocation {
+            database: db.clone(),
+            store: "primary",
+            role,
+        }),
+        (Some(role), Some(_), None) => Ok(NodeLocation {
+            database: db.clone(),
+            store: "primary",
+            role,
+        }),
+        (Some(_), Some(_), Some(_)) => {
+            Err("Node ID is registered in multiple MCP databases.".into())
         }
+        (None, Some(database), Some(role)) => Ok(NodeLocation {
+            database,
+            store: "lab",
+            role,
+        }),
+        (None, _, _) => Err("Node does not exist in an MCP-connected database.".into()),
     }
-    Err("Node does not exist in an MCP-connected database.".into())
+}
+
+async fn db_for_node(db: &Database, id: &str) -> Result<(Database, String), String> {
+    let location = locate_node(db, id).await?;
+    Ok((location.database, location.role))
+}
+
+async fn persist_routed_message(
+    db: &Database,
+    message: &crate::broker::Message,
+    from_database: &str,
+    to_database: &str,
+) -> Result<bool, String> {
+    let mut tx = db.pool().begin().await.map_err(database_error)?;
+    let existing: Option<(String, String, String, String, String, Option<String>)> =
+        sqlx::query_as(
+            "SELECT from_node_id, from_database, to_node_id, to_database, msg_type, payload
+             FROM message_outbox WHERE message_id=?",
+        )
+        .bind(&message.id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+    if let Some(existing) = existing {
+        tx.rollback().await.map_err(database_error)?;
+        if existing
+            == (
+                message.from_node_id.clone(),
+                from_database.to_string(),
+                message.to_node_id.clone(),
+                to_database.to_string(),
+                message.msg_type.clone(),
+                message.payload.clone(),
+            )
+        {
+            return Ok(true);
+        }
+        return Err("Message ID is already bound to different content.".into());
+    }
+
+    let delivered_at = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO message_outbox
+         (message_id, from_node_id, from_database, to_node_id, to_database,
+          msg_type, payload, created_at, status, delivered_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?)",
+    )
+    .bind(&message.id)
+    .bind(&message.from_node_id)
+    .bind(from_database)
+    .bind(&message.to_node_id)
+    .bind(to_database)
+    .bind(&message.msg_type)
+    .bind(&message.payload)
+    .bind(&message.created_at)
+    .bind(&delivered_at)
+    .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+    sqlx::query(
+        "INSERT INTO message_inbox
+         (message_id, from_node_id, from_database, to_node_id, to_database,
+          msg_type, payload, created_at, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'sent')",
+    )
+    .bind(&message.id)
+    .bind(&message.from_node_id)
+    .bind(from_database)
+    .bind(&message.to_node_id)
+    .bind(to_database)
+    .bind(&message.msg_type)
+    .bind(&message.payload)
+    .bind(&message.created_at)
+    .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+    tx.commit().await.map_err(database_error)?;
+    Ok(false)
+}
+
+async fn receive_routed_message(
+    db: &Database,
+    to_node_id: &str,
+) -> Result<Option<crate::broker::Message>, String> {
+    let row: Option<InboxMessageRow> = sqlx::query_as(
+        "SELECT message_id, from_node_id, to_node_id, msg_type, payload,
+                created_at, acked_at, status
+         FROM message_inbox WHERE to_node_id=? AND status='sent'
+         ORDER BY created_at, message_id LIMIT 1",
+    )
+    .bind(to_node_id)
+    .fetch_optional(db.pool())
+    .await
+    .map_err(database_error)?;
+    Ok(row.map(
+        |(id, from_node_id, to_node_id, msg_type, payload, created_at, acked_at, status)| {
+            crate::broker::Message {
+                id,
+                from_node_id,
+                to_node_id,
+                msg_type,
+                payload,
+                created_at,
+                acked_at,
+                status,
+            }
+        },
+    ))
+}
+
+async fn ack_routed_message(db: &Database, message_id: &str) -> Result<Option<bool>, String> {
+    let mut tx = db.pool().begin().await.map_err(database_error)?;
+    let status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM message_inbox WHERE message_id=?")
+            .bind(message_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(database_error)?;
+    let Some(status) = status else {
+        tx.rollback().await.map_err(database_error)?;
+        return Ok(None);
+    };
+    if status == "acked" {
+        tx.rollback().await.map_err(database_error)?;
+        return Ok(Some(true));
+    }
+    let acked_at = chrono::Utc::now().to_rfc3339();
+    sqlx::query("UPDATE message_inbox SET status='acked', acked_at=? WHERE message_id=?")
+        .bind(&acked_at)
+        .bind(message_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+    sqlx::query(
+        "UPDATE message_outbox SET status='acked', acked_at=?
+         WHERE message_id=? AND status='sent'",
+    )
+    .bind(&acked_at)
+    .bind(message_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+    tx.commit().await.map_err(database_error)?;
+    Ok(Some(false))
 }
 
 async fn call_tool(
@@ -714,12 +903,8 @@ async fn call_tool(
                     .await
                     .map_err(database_error)?
                 {
-                    if let Some(existing) = nodes.iter().find(|existing| existing.id == node.id) {
-                        if existing.role != node.role {
-                            return Err(
-                                "Node ID has conflicting roles across MCP databases.".into()
-                            );
-                        }
+                    if nodes.iter().any(|existing| existing.id == node.id) {
+                        return Err("Node ID is registered in multiple MCP databases.".into());
                     } else {
                         nodes.push(node);
                     }
@@ -910,14 +1095,55 @@ async fn call_tool(
             .fetch_optional(job_db.pool())
             .await
             .map_err(database_error)?;
-            let ragno: Option<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
-                "SELECT agent_id, status, worker_status, revocation FROM ragno_dispatches WHERE job_id=?",
+            let ragno: Option<RagnoDispatchRow> = sqlx::query_as(
+                "SELECT agent_id, status, worker_id, worker_status, worker_error,
+                        revocation, started_at, completed_at
+                 FROM ragno_dispatches WHERE job_id=?",
             )
             .bind(job_id)
             .fetch_optional(job_db.pool())
             .await
             .map_err(database_error)?;
-            Ok(json!({"job":job,"lab_dispatch":lab,"ragno_dispatch":ragno}))
+            let result_json: Option<String> =
+                sqlx::query_scalar("SELECT result_json FROM job_results WHERE job_id=?")
+                    .bind(job_id)
+                    .fetch_optional(job_db.pool())
+                    .await
+                    .map_err(database_error)?;
+            let executor_result = result_json
+                .map(|result| {
+                    serde_json::from_str::<Value>(&result)
+                        .map_err(|_| "Persisted executor result is invalid.".to_string())
+                })
+                .transpose()?;
+            Ok(json!({
+                "job": job,
+                "lab_dispatch": lab.map(|(agent_id, status, finished_at)| json!({
+                    "agent_id": agent_id,
+                    "status": status,
+                    "finished_at": finished_at
+                })),
+                "ragno_dispatch": ragno.map(|(
+                    agent_id,
+                    status,
+                    worker_id,
+                    worker_status,
+                    worker_error,
+                    revocation,
+                    started_at,
+                    completed_at
+                )| json!({
+                    "agent_id": agent_id,
+                    "status": status,
+                    "worker_id": worker_id,
+                    "worker_status": worker_status,
+                    "worker_error": worker_error,
+                    "revocation": revocation,
+                    "started_at": started_at,
+                    "completed_at": completed_at
+                })),
+                "executor_result": executor_result
+            }))
         }
         "swarm_register_node" => {
             let role = match required_string(args, "role")? {
@@ -1067,6 +1293,16 @@ async fn call_tool(
                 .map_err(database_error)
         }
         "swarm_send_message" => {
+            only_keys(
+                args,
+                &[
+                    "from_node_id",
+                    "to_node_id",
+                    "msg_type",
+                    "payload",
+                    "message_id",
+                ],
+            )?;
             let from_node_id = required_string(args, "from_node_id")?;
             let to_node_id = required_string(args, "to_node_id")?;
             let msg_type = required_string(args, "msg_type")?;
@@ -1083,29 +1319,64 @@ async fn call_tool(
                 }
                 Some(_) => return Err("Message payload must be a string or null.".to_string()),
             };
-            let message = crate::broker::Message::new(
+            let mut message = crate::broker::Message::new(
                 from_node_id.to_string(),
                 to_node_id.to_string(),
                 msg_type.to_string(),
                 payload,
             );
-            let message_id = message.id.clone();
-            let result = broker.send(message).await.map_err(database_error)?;
+            if let Some(message_id) = args.get("message_id") {
+                let message_id = message_id.as_str().ok_or("Message ID must be a string.")?;
+                let uuid = message_id
+                    .strip_prefix("msg-")
+                    .and_then(|value| uuid::Uuid::parse_str(value).ok())
+                    .ok_or("Message ID must be a canonical msg-UUID.")?;
+                if message_id != format!("msg-{uuid}") {
+                    return Err("Message ID must be a canonical msg-UUID.".into());
+                }
+                message.id = message_id.to_string();
+            }
+            let from = locate_node(db, from_node_id).await?;
+            let to = locate_node(db, to_node_id).await?;
+            let duplicate = persist_routed_message(db, &message, from.store, to.store).await?;
             Ok(json!({
-                "message_id": message_id,
-                "duplicate": result.ends_with(":duplicate")
+                "message_id": message.id,
+                "status": "sent",
+                "duplicate": duplicate
             }))
         }
-        "swarm_receive_message" => broker
-            .receive(required_string(args, "to_node_id")?)
-            .await
-            .map(|value| json!(value))
-            .map_err(database_error),
-        "swarm_ack_message" => broker
-            .ack(required_string(args, "message_id")?)
-            .await
-            .map(|_| json!({ "status": "acked" }))
-            .map_err(database_error),
+        "swarm_receive_message" => {
+            only_keys(args, &["to_node_id"])?;
+            let to_node_id = required_string(args, "to_node_id")?;
+            let (node_db, _) = db_for_node(db, to_node_id).await?;
+            if let Some(message) = receive_routed_message(db, to_node_id).await? {
+                Ok(json!(message))
+            } else {
+                Broker::new(node_db)
+                    .receive(to_node_id)
+                    .await
+                    .map(|value| json!(value))
+                    .map_err(database_error)
+            }
+        }
+        "swarm_ack_message" => {
+            only_keys(args, &["message_id"])?;
+            let message_id = required_string(args, "message_id")?;
+            if let Some(duplicate) = ack_routed_message(db, message_id).await? {
+                return Ok(json!({ "status": "acked", "duplicate": duplicate }));
+            }
+            if let Some(lab_db) = open_lab_db().await? {
+                match Broker::new(lab_db).ack(message_id).await {
+                    Ok(()) => return Ok(json!({ "status": "acked", "duplicate": false })),
+                    Err(sqlx::Error::RowNotFound) => {}
+                    Err(error) => return Err(database_error(error)),
+                }
+            }
+            match broker.ack(message_id).await {
+                Ok(()) => Ok(json!({ "status": "acked", "duplicate": false })),
+                Err(error) => Err(database_error(error)),
+            }
+        }
         "aaa_swarm_list_specialists" => {
             only_keys(args, &[])?;
             let specialists: Vec<Value> = crate::aaa_lab_dispatch::AAA_SPECIALISTS
