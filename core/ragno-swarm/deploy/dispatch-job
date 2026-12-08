@@ -875,8 +875,17 @@ def main():
             return reply("execution_failed", error="analysis_evidence_invalid", detail=str(error)[:200])
         except ValueError as error:
             return reply("execution_failed", error="analysis_result_invalid", detail=str(error)[:200])
-        except (OSError, UnicodeError, subprocess.SubprocessError):
-            return reply("execution_failed", error="analysis_result_invalid_or_unavailable")
+        except OSError as error:
+            return reply(
+                "execution_failed",
+                error="analysis_io_failure",
+                error_type=type(error).__name__,
+                errno=error.errno,
+            )
+        except UnicodeError as error:
+            return reply("execution_failed", error="analysis_text_encoding_invalid", error_type=type(error).__name__)
+        except subprocess.SubprocessError as error:
+            return reply("execution_failed", error="analysis_process_failure", error_type=type(error).__name__)
         finally:
             if workspace.exists() and not workspace.is_symlink():
                 shutil.rmtree(workspace, ignore_errors=True)
