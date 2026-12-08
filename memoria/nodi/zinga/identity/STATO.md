@@ -70,6 +70,18 @@
   authorized_keys root, binario installato, database o unità live. Pertanto
   binario/hash e forced command effettivi restano un blocco da verificare con
   privilegi amministrativi autorizzati.
+- Provisioning live ZINGA 2026-12-08: backup creato per database
+  `/var/lib/zinga-identity/lab/broker.sqlite` e authorized_keys; registrata
+  soltanto la chiave pubblica `node:aaa` nel database lab.
+- Aggiunta una riga SSH AAA→ZINGA vincolata all'IPv6 Yggdrasil AAA e al forced
+  command live `zinga-identity-v1`; non sono cambiate le righe ALE/RAGNO.
+- Il binario live `/usr/local/libexec/zinga-identity-lab-5efcdda` (SHA256
+  3d82186b862646c768d105213543410c5d5bee9a341de2aeab6c11dce61196ba)
+  contiene le operazioni LabPermit. Il ramo sorgente pubblicato non contiene
+  ancora il modulo LabPermit: non sostituire il binario live.
+- Collaudo challenge: sia la chiave ALE esistente sia la chiave AAA vengono
+  rifiutate in preauth. Il collegamento SSH applicativo ZINGA resta bloccato;
+  l'account `zinga-identity` originale e stato restaurato dal backup shadow.
 - Il sorgente pubblico di `pc_zinga_identity` implementa challenge,
   authenticate, authorize e revoke, ma nessuna operazione `LabPermit` o
   risposta `LabPermitIssued`. Il client ALE che usa il permesso RAGNO non trova
