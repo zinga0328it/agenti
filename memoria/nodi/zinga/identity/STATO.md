@@ -61,6 +61,10 @@
   Ed25519 effimera e SQLite temporaneo. Enrollment amministrativo,
   challenge/authentication, separazione `Node`/`Agent` a parita' di nome e
   revoca passano; nessuna chiave o identita' reale e' stata provisionata.
+- Tentativo sudo interattivo 2026-12-08: la sessione SSH a ZINGA con TTY e
+  stata rifiutata con `PTY allocation request failed on channel 0`. Non e stato
+  possibile raggiungere `sudo -v` o eseguire `sudo -l`; nessuna password e stata
+  richiesta in chat, salvata in file o inclusa nei log.
 - Confronto 2026-12-08: l'account `zinga-identity` esiste, ma l'utente
   amministrativo `zinga` non dispone di sudo batch. Non sono stati ispezionati
   authorized_keys root, binario installato, database o unità live. Pertanto
