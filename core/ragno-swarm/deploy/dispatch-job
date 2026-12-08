@@ -358,8 +358,11 @@ def validate_evidence(items, manifest, snapshot, inspected, maximum):
 
 
 def validate_analysis(raw, manifest, snapshot):
+    text = raw.strip()
+    if text.startswith("```json") and text.endswith("```"):
+        text = text[len("```json"): -len("```")].strip()
     try:
-        analysis = json.loads(raw, object_pairs_hook=unique_pairs)
+        analysis = json.loads(text, object_pairs_hook=unique_pairs)
     except (ValueError, TypeError, RecursionError):
         raise InvalidAnalysis("analysis output is not valid JSON")
     if not isinstance(analysis, dict) or set(analysis) != {

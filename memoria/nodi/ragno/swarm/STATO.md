@@ -102,7 +102,7 @@
   backup, apply atomico e restart user-service con rollback se fallisce.
 - Il root del checkout è configurazione host root-owned fuori dal repository;
   non viene pubblicato né incluso nell’envelope dell’incarico.
-- Test locali policy: 9 passano; sintassi Python/Bash verificata. Bwrap
+- Test locali policy: 10 passano; sintassi Python/Bash verificata. Bwrap
   supporta mapping UID/GID non-root e `photaxon-api.service` e' una user unit
   attiva. Non sono ancora installati gli script RAGNO; nessun file del
   gestionale, binario o servizio applicativo e' stato modificato.
@@ -122,3 +122,14 @@
   codici distinti e non sensibili.
 - Fix non ancora committato, pubblicato o distribuito; nessun ulteriore job
   remoto lanciato. I precedenti job falliti non sono ritentati.
+
+## Parser report Copilot (2026-12-08, locale)
+
+- Il dispatch GPS successivo ha avviato il servizio con exit code 0, ma
+  l'output Copilot non era JSON puro; il validator ha rifiutato il risultato e
+  il job è fallito, correttamente senza `done`.
+- Il parser ora consente solo un singolo blocco Markdown `json` completo e
+  continua a verificare schema e citazioni contro snapshot/linee. Non accetta
+  testo libero o evidenze inventate. Dieci test policy locali passano.
+- Questo fix è ancora locale, non installato; il job fallito non verrà
+  ritentato. Nessuna modifica applicativa è stata fatta.

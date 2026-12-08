@@ -158,6 +158,10 @@ class DispatchPolicyTests(unittest.TestCase):
                 json.dumps(valid), manifest, snapshot
             )
             self.assertEqual(parsed["findings"][0]["evidence"][0]["line"], 1)
+            fenced = self.dispatcher.validate_analysis(
+                "```json\n" + json.dumps(valid) + "\n```", manifest, snapshot
+            )
+            self.assertEqual(fenced["summary"], valid["summary"])
             valid["evidence"] = []
             with self.assertRaises(self.dispatcher.InvalidAnalysis):
                 self.dispatcher.validate_analysis(json.dumps(valid), manifest, snapshot)
