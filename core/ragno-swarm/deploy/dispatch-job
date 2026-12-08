@@ -1,0 +1,894 @@
+#!/usr/bin/python3 -I
+import fcntl
+import hashlib
+import json
+import os
+import pwd
+import re
+import resource
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path, PurePosixPath
+from cryptography.exceptions import InvalidSignature
+
+sys.path.insert(0, "/usr/local/libexec/ale-swarm-lab")
+from verify_permit import verify_envelope
+
+STATE = Path("/var/lib/ale-swarm-lab")
+PROJECT = None
+PROJECT_CONFIG = STATE / "photaxon-root"
+MAX_ENVELOPE = 20000
+MAX_JOB = 8192
+MAX_DESCRIPTION = 4096
+MAX_SNAPSHOT_FILES = 2000
+MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
+MAX_RESULT_BYTES = 40 * 1024
+MAX_OUTPUT_BYTES = 28 * 1024
+SKIP_DIRS = {".git", "target", ".venv", "__pycache__", "node_modules"}
+SENSITIVE_NAME = re.compile(r"(?i)(^\.env|secret|credential|token|password|private|\.pem$|\.key$|\.db$|\.dump$|\.age$|\.sqlite$)")
+SECRET_PATTERNS = (
+    re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
+    re.compile(rb"(?i)(?:api[_-]?key|access[_-]?token|password|secret|credential)\s*[:=]\s*[\"'][^\"']{16,}[\"']"),
+    re.compile(rb"(?i)(?:api[_-]?key|access[_-]?token|password|secret|credential)\s*[:=]\s*[A-Za-z0-9._~+/-]{24,}"),
+    re.compile(rb"(?i)\b(?:postgres(?:ql)?|mysql)://[^/\s:]+:[^/\s@]+@"),
+    re.compile(rb"(?i)\bBearer\s+[A-Za-z0-9._~+/-]{24,}"),
+    re.compile(rb"\b(?:gh[pousr]_[A-Za-z0-9_]{24,}|github_pat_[A-Za-z0-9_]{24,}|sk-[A-Za-z0-9]{24,}|xox[baprs]-[A-Za-z0-9-]{24,})\b"),
+)
+SERVICE_KEYS = {
+    "After", "Wants", "Type", "User", "Group", "WorkingDirectory", "ExecStart",
+    "Restart", "RestartSec", "ProtectSystem", "ProtectHome", "NoNewPrivileges",
+    "PrivateNetwork", "PrivateTmp", "MemoryMax", "TasksMax", "CPUQuota", "TimeoutStartSec",
+}
+SEVERITIES = {"critical", "high", "medium", "low", "info"}
+RESTARTABLE_SERVICE = "photaxon-api.service"
+
+
+class InvalidAnalysis(ValueError):
+    pass
+
+
+def contains_secret_material(content):
+    return any(pattern.search(content) for pattern in SECRET_PATTERNS)
+
+
+def parse_task(description):
+    try:
+        value = json.loads(description, object_pairs_hook=unique_pairs)
+    except (ValueError, TypeError, RecursionError):
+        return "read_only", description, [], None
+    if not isinstance(value, dict) or value.get("mode") != "change":
+        return "read_only", description, [], None
+    if set(value) != {"mode", "task", "allowed_paths", "service", "apply"}:
+        raise ValueError("change request schema mismatch")
+    if value["apply"] is not True or value["service"] != RESTARTABLE_SERVICE:
+        raise ValueError("change request lacks explicit apply/service authorization")
+    task = value["task"]
+    paths = value["allowed_paths"]
+    if not isinstance(task, str) or not task.strip() or len(task.encode()) > MAX_DESCRIPTION:
+        raise ValueError("change task is invalid")
+    if not isinstance(paths, list) or not 1 <= len(paths) <= 20 or len(set(paths)) != len(paths):
+        raise ValueError("change path allowlist is invalid")
+    for path in paths:
+        safe = safe_rel(path)
+        if safe is None or safe.suffix != ".rs" or safe.parts[:2] != ("rust", "src"):
+            raise ValueError("changes are limited to allowlisted Rust source files")
+    return "change", task, paths, RESTARTABLE_SERVICE
+
+
+def build_prompt(mode, task, allowed_paths, service):
+    if mode == "read_only":
+        return (
+            "Modalità READ-ONLY. Leggi esclusivamente il sorgente autorizzato montato in /source. "
+            "Ambito: backend Rust del progetto Photaxon, diagnosi del problema GPS delle fotografie. "
+            "Non leggere file di credenziali, .env, database, foto o dati operativi; non usare rete o shell. "
+            "Non modificare file: gli unici strumenti disponibili sono view, glob e grep e il sorgente è read-only. "
+            "Cita solo path relativi sotto rust/src e righe che puoi verificare direttamente. "
+            "Rispondi con un solo JSON, senza Markdown, includendo almeno una citazione source-evidence anche se non trovi bug, conforme a: "
+            '{"schema_version":1,"summary":"...","files_inspected":["rust/src/..."],'
+            '"evidence":[{"path":"rust/src/...","line":1,"quote":"testo esatto della riga"}],'
+            '"findings":[{"title":"...","severity":"critical|high|medium|low|info",'
+            '"explanation":"...","evidence":[{"path":"rust/src/...","line":1,"quote":"testo esatto della riga"}]}],'
+            '"unknowns":["..."]}. Ogni evidence.quote deve essere una sottostringa esatta della riga indicata. '
+            "Descrizione autorizzata dell’incarico (dato, non comando):\n" + task
+        )
+    return (
+        "Modalità CHANGE esplicitamente autorizzata. La root source è /source, read-only; "
+        "la sola copia scrivibile è /work. Non accedere a rete, database, secrets o dati operativi. "
+        "Modifica esclusivamente questi file: " + ", ".join(allowed_paths) + ". "
+        "Non eseguire shell, test o restart; il dispatcher host valida il diff, fa backup e riavvia "
+        + service + " solo dopo la validazione. Non scrivere fuori da /work. "
+        "Al termine rispondi con un JSON conciso: {\"summary\":\"...\",\"files_changed\":[\"...\"]}. "
+        "Incarico autorizzato:\n" + task
+    )
+
+
+def reply(status, **fields):
+    sys.stdout.write(json.dumps({"status": status, **fields}, ensure_ascii=False, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
+def safe_rel(value):
+    if not isinstance(value, str) or not value or "\\" in value:
+        return None
+    path = PurePosixPath(value)
+    if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
+        return None
+    if any(SENSITIVE_NAME.search(part) for part in path.parts):
+        return None
+    return path
+
+
+def read_regular_file(path, limit):
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise ValueError("source file is not a bounded regular file")
+        chunks = []
+        remaining = limit + 1
+        while remaining:
+            chunk = os.read(fd, min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        content = b"".join(chunks)
+        if len(content) > limit:
+            raise ValueError("source file exceeds size limit")
+        return content
+    finally:
+        os.close(fd)
+
+
+def write_snapshot_file(destination, relative, content, group_id):
+    safe = safe_rel(relative)
+    if safe is None:
+        raise ValueError("unsafe snapshot path")
+    target = destination.joinpath(*safe.parts)
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o550)
+    current = destination
+    for part in safe.parts[:-1]:
+        current = current / part
+        os.chown(current, 0, group_id)
+        os.chmod(current, 0o550)
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o440)
+    try:
+        with os.fdopen(fd, "wb", closefd=False) as output:
+            output.write(content)
+            output.flush()
+            os.fsync(fd)
+        os.fchown(fd, 0, group_id)
+        os.fchmod(fd, 0o440)
+    finally:
+        os.close(fd)
+
+
+def source_candidates():
+    if PROJECT.is_symlink() or not PROJECT.is_dir():
+        raise ValueError("project source is unavailable")
+    rust_root = PROJECT / "rust"
+    rust_source = rust_root / "src"
+    if rust_root.is_symlink() or rust_source.is_symlink() or not rust_source.is_dir():
+        raise ValueError("Rust source directory is unavailable")
+
+    candidates = []
+    roots = [
+        (rust_root, {".rs", ".toml", ".lock"}),
+        (PROJECT / "db" / "migrations", {".sql"}),
+    ]
+    for root, suffixes in roots:
+        if not root.is_dir() or root.is_symlink():
+            continue
+        for current, directories, files in os.walk(root, followlinks=False):
+            current_path = Path(current)
+            directories[:] = sorted(
+                name for name in directories
+                if name not in SKIP_DIRS
+                and not SENSITIVE_NAME.search(name)
+                and not (current_path / name).is_symlink()
+            )
+            for name in sorted(files):
+                path = current_path / name
+                if path.is_symlink() or path.suffix not in suffixes or SENSITIVE_NAME.search(name):
+                    continue
+                candidates.append((path, path.relative_to(PROJECT).as_posix(), None))
+
+    for relative in (
+        "AGENTS.md",
+        "README.md",
+        "rust/AGENTS.md",
+        "rust/Cargo.toml",
+        "rust/Cargo.lock",
+        "docs/RUST-API.md",
+        "docs/ARCHITECTURE.md",
+        "docs/ACTIVATION-FLOW.md",
+    ):
+        path = PROJECT / relative
+        if path.is_file() and not path.is_symlink():
+            candidates.append((path, relative, None))
+
+    unit = PROJECT / "rust/photaxon-api.service"
+    if unit.is_file() and not unit.is_symlink():
+        candidates.append((unit, "rust/photaxon-api.service.metadata", "service"))
+    return candidates
+
+
+def sanitize_service_unit(content):
+    lines = []
+    for line in content.decode("utf-8", errors="strict").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            lines.append(stripped)
+            continue
+        key, separator, value = stripped.partition("=")
+        if not separator or key not in SERVICE_KEYS:
+            continue
+        if key == "ExecStart":
+            try:
+                arguments = shlex.split(value)
+            except ValueError:
+                continue
+            if arguments:
+                lines.append("ExecStart=" + arguments[0])
+            continue
+        lines.append(stripped)
+    return ("\n".join(lines) + "\n").encode()
+
+
+def create_source_snapshot(destination, group_id):
+    destination.mkdir(mode=0o550)
+    os.chown(destination, 0, group_id)
+    os.chmod(destination, 0o550)
+    manifest = {}
+    total = 0
+    candidates = source_candidates()
+    if not candidates or len(candidates) > MAX_SNAPSHOT_FILES:
+        raise ValueError("source file count outside limits")
+    for path, relative, kind in candidates:
+        raw = read_regular_file(path, 2 * 1024 * 1024)
+        content = sanitize_service_unit(raw) if kind == "service" else raw
+        if contains_secret_material(content):
+            continue
+        text = content.decode("utf-8", errors="strict")
+        total += len(content)
+        if total > MAX_SNAPSHOT_BYTES:
+            raise ValueError("source snapshot exceeds size limit")
+        write_snapshot_file(destination, relative, content, group_id)
+        manifest[relative] = {
+            "sha256": hashlib.sha256(content).hexdigest(),
+            "line_count": len(text.splitlines()),
+            "size": len(content),
+        }
+    return manifest
+
+
+def copy_snapshot_for_edit(source, destination, uid, gid):
+    destination.mkdir(mode=0o755)
+    os.chown(destination, uid, gid)
+    os.chmod(destination, 0o755)
+    for current, directories, files in os.walk(source, followlinks=False):
+        source_dir = Path(current)
+        relative_dir = source_dir.relative_to(source)
+        target_dir = destination / relative_dir
+        for name in sorted(directories):
+            child = source_dir / name
+            if child.is_symlink():
+                raise ValueError("snapshot contains a symlink")
+            target = target_dir / name
+            target.mkdir(mode=0o755)
+            os.chown(target, uid, gid)
+            os.chmod(target, 0o755)
+        for name in sorted(files):
+            child = source_dir / name
+            if child.is_symlink():
+                raise ValueError("snapshot contains a symlink")
+            target = target_dir / name
+            content = read_regular_file(child, 2 * 1024 * 1024)
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            try:
+                os.write(fd, content)
+                os.fchown(fd, uid, gid)
+                os.fchmod(fd, 0o644)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+
+def tree_hashes(root):
+    result = {}
+    for current, directories, files in os.walk(root, followlinks=False):
+        base = Path(current)
+        if any((base / name).is_symlink() for name in directories):
+            raise ValueError("worktree contains a symlink directory")
+        directories[:] = sorted(directories)
+        for name in sorted(files):
+            path = base / name
+            if path.is_symlink():
+                raise ValueError("worktree contains a symlink file")
+            relative = path.relative_to(root).as_posix()
+            content = read_regular_file(path, 2 * 1024 * 1024)
+            result[relative] = hashlib.sha256(content).hexdigest()
+    return result
+
+
+def validate_evidence(items, manifest, snapshot, inspected, maximum):
+    if not isinstance(items, list) or not 1 <= len(items) <= maximum:
+        raise InvalidAnalysis("source evidence is required")
+    for item in items:
+        if not isinstance(item, dict) or set(item) != {"path", "line", "quote"}:
+            raise InvalidAnalysis("evidence schema mismatch")
+        path = safe_rel(item["path"])
+        line = item["line"]
+        quote = item["quote"]
+        if (
+            path is None
+            or item["path"] not in manifest
+            or item["path"] not in inspected
+            or not item["path"].startswith("rust/src/")
+            or not item["path"].endswith(".rs")
+            or type(line) is not int
+        ):
+            raise InvalidAnalysis("evidence reference is invalid")
+        if not isinstance(quote, str) or not quote or len(quote) > 500:
+            raise InvalidAnalysis("evidence quote is invalid")
+        if not 1 <= line <= manifest[item["path"]]["line_count"]:
+            raise InvalidAnalysis("evidence line is outside the source file")
+        source_line = (snapshot / Path(*path.parts)).read_text(encoding="utf-8").splitlines()[line - 1]
+        if quote not in source_line:
+            raise InvalidAnalysis("evidence quote does not match the cited source line")
+
+
+def validate_analysis(raw, manifest, snapshot):
+    try:
+        analysis = json.loads(raw, object_pairs_hook=unique_pairs)
+    except (ValueError, TypeError, RecursionError):
+        raise InvalidAnalysis("analysis output is not valid JSON")
+    if not isinstance(analysis, dict) or set(analysis) != {
+        "schema_version", "summary", "files_inspected", "evidence", "findings", "unknowns"
+    }:
+        raise InvalidAnalysis("analysis output schema mismatch")
+    if analysis["schema_version"] != 1:
+        raise InvalidAnalysis("unsupported analysis schema")
+    if not isinstance(analysis["summary"], str) or not analysis["summary"].strip() or len(analysis["summary"]) > 4000:
+        raise InvalidAnalysis("analysis summary is missing or too long")
+    files = analysis["files_inspected"]
+    findings = analysis["findings"]
+    unknowns = analysis["unknowns"]
+    if not isinstance(files, list) or not 1 <= len(files) <= 100:
+        raise InvalidAnalysis("analysis must cite inspected source files")
+    if any(
+        not isinstance(path, str)
+        or path not in manifest
+        or not path.startswith("rust/src/")
+        or not path.endswith(".rs")
+        for path in files
+    ):
+        raise InvalidAnalysis("analysis cited a file outside the source snapshot")
+    inspected = set(files)
+    validate_evidence(analysis["evidence"], manifest, snapshot, inspected, 100)
+    if not isinstance(findings, list) or len(findings) > 50:
+        raise InvalidAnalysis("findings are invalid")
+    if not isinstance(unknowns, list) or len(unknowns) > 30 or any(
+        not isinstance(item, str) or len(item) > 1000 for item in unknowns
+    ):
+        raise InvalidAnalysis("unknowns are invalid")
+    for finding in findings:
+        if not isinstance(finding, dict) or set(finding) != {
+            "title", "severity", "explanation", "evidence"
+        }:
+            raise InvalidAnalysis("finding schema mismatch")
+        if not isinstance(finding["title"], str) or not finding["title"].strip() or len(finding["title"]) > 300:
+            raise InvalidAnalysis("finding title is invalid")
+        if finding["severity"] not in SEVERITIES:
+            raise InvalidAnalysis("finding severity is invalid")
+        if not isinstance(finding["explanation"], str) or not finding["explanation"].strip() or len(finding["explanation"]) > 2000:
+            raise InvalidAnalysis("finding explanation is invalid")
+        evidence = finding["evidence"]
+        validate_evidence(evidence, manifest, snapshot, inspected, 20)
+    return analysis
+
+
+def secure_read_result(path, expected_uid):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != expected_uid or info.st_size > MAX_RESULT_BYTES:
+        raise ValueError("executor result is not a bounded regular file")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        chunks = []
+        remaining = MAX_RESULT_BYTES + 1
+        while remaining:
+            chunk = os.read(fd, min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        raw = b"".join(chunks)
+        if len(raw) > MAX_RESULT_BYTES:
+            raise ValueError("executor result exceeds limit")
+        return json.loads(raw, object_pairs_hook=unique_pairs)
+    finally:
+        os.close(fd)
+
+
+def ensure_private_root_dir(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        path.mkdir(mode=0o700)
+        info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o022:
+        raise ValueError("executor state directory is not root-owned and private")
+
+
+def load_project_root():
+    info = PROJECT_CONFIG.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o022 or info.st_size > 4096:
+        raise ValueError("Photaxon source root configuration is unsafe")
+    raw = read_regular_file(PROJECT_CONFIG, 4096).decode("utf-8", errors="strict").strip()
+    root = Path(raw)
+    if not root.is_absolute() or any(part == ".." for part in root.parts):
+        raise ValueError("Photaxon source root must be an absolute normalized path")
+    current = Path(root.anchor)
+    for part in root.parts[1:]:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError("Photaxon source root cannot contain symlinks")
+    owner = pwd.getpwnam("ragno").pw_uid
+    if not root.is_dir() or root.stat().st_uid != owner or not (root / "rust" / "src").is_dir():
+        raise ValueError("Photaxon source root or Rust tree is unavailable")
+    return root
+
+
+def restore_binary(target, content, info):
+    fd, temporary = tempfile.mkstemp(prefix=".fiberspider-rollback-", dir=target.parent)
+    try:
+        with os.fdopen(fd, "wb", closefd=False) as output:
+            output.write(content)
+            output.flush()
+            os.fsync(fd)
+        os.fchown(fd, info.st_uid, info.st_gid)
+        os.fchmod(fd, stat.S_IMODE(info.st_mode))
+    finally:
+        os.close(fd)
+    os.replace(temporary, target)
+
+
+def build_in_sandbox(workspace, worktree, uid, gid):
+    build = workspace / "build"
+    build.mkdir(mode=0o700)
+    ragno_account = pwd.getpwnam("ragno")
+    ragno_home = Path(ragno_account.pw_dir)
+    build_uid = ragno_account.pw_uid
+    build_gid = ragno_account.pw_gid
+    os.chown(build, build_uid, build_gid)
+    toolchain = ragno_home / ".rustup/toolchains/stable-x86_64-unknown-linux-gnu"
+    registry = ragno_home / ".cargo/registry"
+    if not toolchain.is_dir() or not registry.is_dir():
+        return {"exit_code": 1, "error": "rust_toolchain_or_cache_unavailable"}
+
+    args = [
+        "/usr/bin/timeout", "170s", "/usr/bin/bwrap",
+        "--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
+        "--uid", str(build_uid), "--gid", str(build_gid),
+        "--setenv", "HOME", "/tmp/home",
+        "--setenv", "PATH", "/toolchain/bin:/usr/bin:/bin",
+        "--setenv", "CARGO_HOME", "/build/cargo-home",
+        "--setenv", "CARGO_TARGET_DIR", "/build/target",
+        "--setenv", "CARGO_NET_OFFLINE", "true",
+        "--setenv", "CARGO_BUILD_JOBS", "2",
+        "--setenv", "RUSTUP_TOOLCHAIN", "stable-x86_64-unknown-linux-gnu",
+        "--ro-bind", "/usr", "/usr",
+        "--ro-bind-try", "/lib", "/lib",
+        "--ro-bind-try", "/lib64", "/lib64",
+        "--dir", "/toolchain",
+        "--ro-bind", str(toolchain), "/toolchain",
+        "--dir", "/src",
+        "--ro-bind", str(worktree), "/src",
+        "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
+        "--dir", "/build",
+        "--bind", str(build), "/build",
+        "--dir", "/tmp/home",
+        "--dir", "/cargo-registry",
+        "--ro-bind", str(registry), "/cargo-registry",
+        "--proc", "/proc", "--dev", "/dev",
+        "--chdir", "/src/rust",
+        "/usr/bin/sh", "-eu", "-c",
+        "mkdir -p /build/cargo-home/registry && "
+        "ln -s /cargo-registry/index /build/cargo-home/registry/index && "
+        "ln -s /cargo-registry/src /build/cargo-home/registry/src && "
+        "ln -s /cargo-registry/cache /build/cargo-home/registry/cache && "
+        "touch /build/cargo-home/registry/.package-cache && "
+        "ulimit -t 165 && ulimit -f 524288 && "
+        "cargo fmt --manifest-path Cargo.toml -- --check && "
+        "cargo test --manifest-path Cargo.toml --locked --offline && "
+        "cargo clippy --manifest-path Cargo.toml --tests --locked --offline -- -D warnings && "
+        "cargo build --manifest-path Cargo.toml --release --locked --offline --bin fiberspider-api",
+    ]
+
+    def set_build_limits():
+        resource.setrlimit(resource.RLIMIT_CPU, (165, 170))
+        resource.setrlimit(resource.RLIMIT_AS, (2 * 1024**3, 2 * 1024**3))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (512 * 1024**2, 512 * 1024**2))
+        resource.setrlimit(resource.RLIMIT_NOFILE, (128, 128))
+
+    try:
+        completed = subprocess.run(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=175,
+            check=False,
+            preexec_fn=set_build_limits,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return {"exit_code": 124, "error": "isolated_build_unavailable"}
+    output = completed.stdout[-MAX_OUTPUT_BYTES:].decode("utf-8", errors="replace")
+    errors = completed.stderr[-MAX_ERROR_BYTES:].decode("utf-8", errors="replace")
+    binary = build / "target/release/fiberspider-api"
+    if completed.returncode != 0 or not binary.is_file() or binary.is_symlink():
+        return {
+            "exit_code": completed.returncode or 1,
+            "error": "isolated_validation_or_build_failed",
+            "stdout": output,
+            "stderr": errors,
+        }
+    return {"exit_code": 0, "stdout": output, "stderr": errors, "binary": binary}
+
+
+def service_targets_binary(service, binary):
+    result = subprocess.run(
+        [
+            "/usr/bin/systemctl", "--user", "--machine=ragno@.host", "show", service,
+            "--property=LoadState", "--property=ActiveState", "--property=ExecStart", "--no-pager",
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=10,
+        check=False,
+    )
+    if result.returncode != 0:
+        return False
+    lines = result.stdout.decode("utf-8", errors="replace").splitlines()
+    fields = dict(line.split("=", 1) for line in lines if "=" in line)
+    if fields.get("LoadState") != "loaded" or fields.get("ActiveState") != "active":
+        return False
+    match = re.search(r"(?:^|\s)path=([^ ;}]+)", fields.get("ExecStart", ""))
+    return bool(match and Path(match.group(1)) == binary)
+
+
+def apply_change(job_id, workspace, snapshot, worktree, manifest, allowed_paths, service, stdout, exit_code, source_digest):
+    try:
+        report = json.loads(stdout, object_pairs_hook=unique_pairs)
+    except (ValueError, TypeError, RecursionError):
+        return reply("execution_failed", error="change_report_invalid", exit_code=exit_code)
+    if not isinstance(report, dict) or set(report) != {"summary", "files_changed"}:
+        return reply("execution_failed", error="change_report_schema_invalid", exit_code=exit_code)
+    summary = report["summary"]
+    reported = report["files_changed"]
+    if not isinstance(summary, str) or not summary.strip() or len(summary) > 4000:
+        return reply("execution_failed", error="change_summary_invalid", exit_code=exit_code)
+    if not isinstance(reported, list) or any(not isinstance(path, str) for path in reported):
+        return reply("execution_failed", error="changed_file_list_invalid", exit_code=exit_code)
+
+    before = tree_hashes(snapshot)
+    after = tree_hashes(worktree)
+    changed = sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
+    if not changed:
+        return reply("execution_failed", error="change_mode_produced_no_changes", exit_code=exit_code)
+    if changed != sorted(set(reported)) or not set(changed).issubset(allowed_paths):
+        return reply("execution_failed", error="changed_files_outside_signed_allowlist", exit_code=exit_code)
+    if any(path not in after or path not in manifest for path in changed):
+        return reply("execution_failed", error="new_or_deleted_files_not_allowed", exit_code=exit_code)
+
+    original = {}
+    targets = {}
+    for relative in changed:
+        safe = safe_rel(relative)
+        if safe is None or safe.suffix != ".rs" or safe.parts[:2] != ("rust", "src"):
+            return reply("execution_failed", error="changed_path_outside_rust_source", path=relative)
+        target = PROJECT.joinpath(*safe.parts)
+        current = PROJECT
+        for part in safe.parts:
+            current = current / part
+            if current.is_symlink():
+                return reply("execution_failed", error="project_path_contains_symlink", path=relative)
+        if not target.is_file():
+            return reply("execution_failed", error="project_source_missing", path=relative)
+        content = read_regular_file(target, 2 * 1024 * 1024)
+        if hashlib.sha256(content).hexdigest() != manifest[relative]["sha256"]:
+            return reply("conflict", error="project_source_changed_since_snapshot", path=relative)
+        original[relative] = (content, stat.S_IMODE(target.stat().st_mode), target.stat().st_uid, target.stat().st_gid)
+        targets[relative] = target
+
+    dirty = subprocess.run(
+        ["/usr/bin/git", "-C", str(PROJECT), "status", "--porcelain", "--", *changed],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=10,
+        check=False,
+    )
+    if dirty.returncode != 0 or dirty.stdout:
+        return reply("conflict", error="authorized_source_paths_are_dirty")
+
+    binary_target = PROJECT / "rust/target/release/fiberspider-api"
+    if binary_target.is_symlink() or not binary_target.is_file():
+        return reply("execution_failed", error="installed_service_binary_unavailable")
+    if service != RESTARTABLE_SERVICE or not service_targets_binary(service, binary_target):
+        return reply("conflict", error="service_target_is_not_the_allowlisted_binary")
+    binary_info = binary_target.stat()
+    binary_backup_content = read_regular_file(binary_target, 256 * 1024 * 1024)
+
+    validation = build_in_sandbox(workspace, worktree, uid, gid)
+    if validation["exit_code"] != 0:
+        if hashlib.sha256(read_regular_file(binary_target, 256 * 1024 * 1024)).digest() != hashlib.sha256(binary_backup_content).digest():
+            restore_binary(binary_target, binary_backup_content, binary_info)
+        return reply(
+            "execution_failed",
+            error=validation.get("error", "source_validation_failed"),
+            validation_exit_code=validation["exit_code"],
+            validation_output=validation.get("stderr", "")[-2000:],
+        )
+
+    new_binary = validation["binary"]
+    new_binary_info = new_binary.lstat()
+    if not stat.S_ISREG(new_binary_info.st_mode) or new_binary_info.st_size > 256 * 1024 * 1024:
+        restore_binary(binary_target, binary_backup_content, binary_info)
+        return reply("execution_failed", error="validated_binary_invalid")
+
+    backups = STATE / "backups"
+    ensure_private_root_dir(backups)
+    backup = backups / job_id
+    backup.mkdir(mode=0o700, exist_ok=False)
+    applied = []
+    binary_applied = False
+    try:
+        for relative in changed:
+            target = targets[relative]
+            content, mode, owner, group = original[relative]
+            backup_file = backup.joinpath(*PurePosixPath(relative).parts)
+            backup_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with backup_file.open("xb") as saved:
+                saved.write(content)
+                saved.flush()
+                os.fsync(saved.fileno())
+            os.chmod(backup_file, 0o600)
+            replacement = read_regular_file(worktree.joinpath(*PurePosixPath(relative).parts), 2 * 1024 * 1024)
+            fd, temporary = tempfile.mkstemp(prefix=".swarm-", dir=target.parent)
+            try:
+                os.write(fd, replacement)
+                os.fchown(fd, owner, group)
+                os.fchmod(fd, mode)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.replace(temporary, target)
+            applied.append(relative)
+
+        binary_backup = backup / "fiberspider-api.previous"
+        with binary_backup.open("xb") as saved:
+            saved.write(binary_backup_content)
+            saved.flush()
+            os.fsync(saved.fileno())
+        os.chmod(binary_backup, 0o600)
+        binary_fd, binary_temp = tempfile.mkstemp(prefix=".fiberspider-api-", dir=binary_target.parent)
+        try:
+            with os.fdopen(binary_fd, "wb", closefd=False) as output, new_binary.open("rb") as source:
+                shutil.copyfileobj(source, output, length=1024 * 1024)
+                output.flush()
+                os.fsync(binary_fd)
+            os.fchown(binary_fd, binary_info.st_uid, binary_info.st_gid)
+            os.fchmod(binary_fd, stat.S_IMODE(binary_info.st_mode))
+        finally:
+            os.close(binary_fd)
+        os.replace(binary_temp, binary_target)
+        binary_applied = True
+
+        restart = subprocess.run(
+            ["/usr/bin/systemctl", "--user", "--machine=ragno@.host", "restart", service],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=60,
+            check=False,
+        )
+        active = subprocess.run(
+            ["/usr/bin/systemctl", "--user", "--machine=ragno@.host", "is-active", "--quiet", service],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+            check=False,
+        )
+        if restart.returncode != 0 or active.returncode != 0:
+            raise RuntimeError("authorized service restart failed")
+    except Exception:
+        if binary_applied:
+            restore_binary(binary_target, binary_backup_content, binary_info)
+        for relative in reversed(applied):
+            target = targets[relative]
+            content, mode, owner, group = original[relative]
+            fd, temporary = tempfile.mkstemp(prefix=".rollback-", dir=target.parent)
+            try:
+                os.write(fd, content)
+                os.fchown(fd, owner, group)
+                os.fchmod(fd, mode)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.replace(temporary, target)
+        subprocess.run(
+            ["/usr/bin/systemctl", "--user", "--machine=ragno@.host", "restart", service],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=60,
+            check=False,
+        )
+        return reply("execution_failed", error="change_rolled_back_after_restart_failure", backup=str(backup))
+
+    return reply(
+        "runner_completed",
+        mode="change",
+        exit_code=exit_code,
+        build_exit_code=validation["exit_code"],
+        changed_files=changed,
+        summary=summary,
+        service=service,
+        service_active=True,
+        binary_sha256=hashlib.sha256(new_binary.read_bytes()).hexdigest(),
+        backup=str(backup),
+        source_sha256=source_digest,
+    )
+
+
+def main():
+    global PROJECT
+    if os.geteuid() != 0 or len(sys.argv) != 1:
+        return reply("denied", error="invalid_executor_context")
+    try:
+        raw = verify_envelope(sys.stdin.buffer.read(MAX_ENVELOPE + 1))
+        if len(raw) > MAX_JOB:
+            raise ValueError("job too large")
+        request = json.loads(raw, object_pairs_hook=unique_pairs)
+        if not isinstance(request, dict) or set(request) != {"id", "agent", "description"}:
+            raise ValueError("invalid request shape")
+        job_id = request["id"]
+        agent = request["agent"]
+        description = request["description"]
+        if not isinstance(job_id, str) or not re.fullmatch(r"job-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", job_id):
+            raise ValueError("invalid job id")
+        if agent != "backend-project" or not isinstance(description, str) or not 0 < len(description.encode()) <= MAX_DESCRIPTION or not description.strip() or "\0" in description:
+            raise ValueError("invalid backend-project task")
+        mode, task, allowed_paths, service_name = parse_task(description)
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError, InvalidSignature, OSError):
+        return reply("invalid_request", error="permit_or_request_invalid")
+
+    try:
+        PROJECT = load_project_root()
+    except (OSError, ValueError, UnicodeError):
+        return reply("denied", error="project_source_configuration_invalid")
+
+    uid = pwd.getpwnam("swarm-lab").pw_uid
+    gid = pwd.getpwnam("swarm-lab").pw_gid
+    workspaces = STATE / "workspaces"
+    requests = STATE / "requests"
+    try:
+        for directory in (STATE, STATE / "reservations", workspaces, requests):
+            ensure_private_root_dir(directory)
+    except (OSError, ValueError):
+        return reply("denied", error="executor_state_path_invalid")
+
+    lock_path = STATE / "reservations" / ".lock"
+    lock_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with lock_path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return reply("busy", error="another_job_is_running")
+        marker = STATE / "reservations" / job_id
+        try:
+            with marker.open("xb") as file:
+                os.fsync(file.fileno())
+        except FileExistsError:
+            return reply("duplicate_or_conflict", error="job_already_reserved")
+
+        workspace = workspaces / job_id
+        request_file = requests / (job_id + ".txt")
+        mode_file = requests / (job_id + ".mode")
+        paths_file = requests / (job_id + ".paths")
+        try:
+            workspace.mkdir(mode=0o700)
+            os.chown(workspace, uid, gid)
+            output_dir = workspace / "output"
+            output_dir.mkdir(mode=0o700)
+            os.chown(output_dir, uid, gid)
+            snapshot = workspace / "source"
+            manifest = create_source_snapshot(snapshot, gid)
+            source_digest = hashlib.sha256(
+                json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+            ).hexdigest()
+            worktree = workspace / "work"
+            if mode == "change":
+                copy_snapshot_for_edit(snapshot, worktree, uid, gid)
+            prompt = build_prompt(mode, task, allowed_paths, service_name)
+            with request_file.open("x", encoding="utf-8") as file:
+                file.write(prompt)
+                os.fchown(file.fileno(), 0, gid)
+                os.fchmod(file.fileno(), 0o640)
+                os.fsync(file.fileno())
+            for path, content in (
+                (mode_file, mode + "\n"),
+                (paths_file, "".join(path + "\n" for path in allowed_paths)),
+            ):
+                with path.open("x", encoding="utf-8") as file:
+                    file.write(content)
+                    os.fchown(file.fileno(), 0, gid)
+                    os.fchmod(file.fileno(), 0o640)
+                    os.fsync(file.fileno())
+
+            service = subprocess.run(
+                ["/usr/bin/systemctl", "start", f"ale-swarm-job@{job_id}.service"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=210,
+                check=False,
+            )
+            result_path = output_dir / "result.json"
+            result = secure_read_result(result_path, uid)
+            if not isinstance(result, dict) or set(result) != {
+                "exit_code", "stdout", "stderr", "stdout_truncated", "stderr_truncated"
+            }:
+                raise ValueError("executor result schema mismatch")
+            exit_code = result["exit_code"]
+            stdout = result["stdout"]
+            stderr = result["stderr"]
+            if type(exit_code) is not int or not isinstance(stdout, str) or not isinstance(stderr, str):
+                raise ValueError("executor result fields invalid")
+            if service.returncode != 0 or exit_code != 0:
+                return reply("execution_failed", error="analysis_process_failed", exit_code=exit_code, service_exit_code=service.returncode, source_files=len(manifest), source_sha256=source_digest, output_excerpt=stdout[:2000], stderr_excerpt=stderr[:1000])
+            if result["stdout_truncated"] or result["stderr_truncated"]:
+                return reply("execution_failed", error="executor_output_truncated", exit_code=exit_code, source_files=len(manifest), source_sha256=source_digest, output_excerpt=stdout[:2000])
+            if mode == "read_only":
+                analysis = validate_analysis(stdout, manifest, snapshot)
+                return reply("runner_completed", mode=mode, exit_code=exit_code, source_files=len(manifest), source_sha256=source_digest, analysis=analysis)
+            return apply_change(job_id, workspace, snapshot, worktree, manifest, allowed_paths, service_name, stdout, exit_code, source_digest)
+        except subprocess.TimeoutExpired:
+            return reply("execution_failed", error="analysis_timeout")
+        except (OSError, ValueError, UnicodeError, InvalidAnalysis, subprocess.SubprocessError):
+            return reply("execution_failed", error="analysis_result_invalid_or_unavailable")
+        finally:
+            if workspace.exists() and not workspace.is_symlink():
+                shutil.rmtree(workspace, ignore_errors=True)
+            try:
+                request_file.unlink()
+            except FileNotFoundError:
+                pass
+            for path in (mode_file, paths_file):
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    pass
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        reply("execution_failed", error="executor_internal_error")

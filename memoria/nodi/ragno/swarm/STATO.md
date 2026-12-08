@@ -87,3 +87,26 @@
   reale serve il sorgente versionato o il contratto/deployment autorizzato di
   `swarm-lab-execute` sul nodo RAGNO, che e' il componente che ha emesso
   `runner_completed` senza risultato.
+
+## Executor a due modalita (2026-12-08, locale non deployato)
+
+- Accesso amministrativo SSH `ragno` autenticato nella sessione; il lavoro
+  operativo resta sul branch `pc_ragno_swarm`.
+- Aggiunti localmente `deploy/dispatch-job`, `deploy/run-job`, template della
+  unit e installer con backup. L'analisi di default e' read-only: snapshot
+  Rust/docs/migrations filtrata, `/source` read-only, Copilot senza sudo/shell,
+  report JSON con exit code, hash, path/linea/quote verificate.
+- La modalita `change` richiede payload firmato esplicito (`apply=true`, path
+  `.rs` allowlistati sotto `rust/src`, service `photaxon-api.service`). Agente
+  modifica solo `/work`; dispatcher fa fmt/test/build offline in Bubblewrap,
+  backup, apply atomico e restart user-service con rollback se fallisce.
+- Il root del checkout è configurazione host root-owned fuori dal repository;
+  non viene pubblicato né incluso nell’envelope dell’incarico.
+- Test locali policy: 8 passano; sintassi Python/Bash verificata. Bwrap
+  supporta mapping UID/GID non-root e `photaxon-api.service` e' una user unit
+  attiva. Non sono ancora installati gli script RAGNO; nessun file del
+  gestionale, binario o servizio applicativo e' stato modificato.
+- Prossimi gate prima del push: review completa, regressione `runner_completed`
+  senza report, installazione con backup dei soli forced-command scripts, un
+  dispatch read-only GPS, verifica di output/evidence in MCP. Non invocare
+  `change` durante il collaudo diagnostico.

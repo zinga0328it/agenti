@@ -1,0 +1,109 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+J="${1:?Missing job ID}"
+[[ "$J" =~ ^job-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
+
+R=/opt/ale-swarm/runtime-1.0.121
+W=/var/lib/ale-swarm-lab/workspaces/$J
+S=$W/source
+O=$W/output
+Q=/var/lib/ale-swarm-lab/requests/$J.txt
+M=/var/lib/ale-swarm-lab/requests/$J.mode
+
+test -d "$S" && test ! -L "$S" && test ! -w "$S"
+test -d "$O" && test ! -L "$O" && test -w "$O"
+test -f "$Q" && test ! -L "$Q"
+test -f "$M" && test ! -L "$M"
+IFS= read -r MODE < "$M"
+
+case "$MODE" in
+  read_only)
+    tool_args=(--available-tools=view,glob,grep --allow-tool=read)
+    mounts=(--ro-bind "$S" /source)
+    cwd=/source
+    ;;
+  change)
+    test -d "$W/work" && test ! -L "$W/work" && test -w "$W/work"
+    tool_args=(--available-tools=view,glob,grep,create,edit,apply_patch --allow-tool=read --allow-tool=write)
+    mounts=(--ro-bind "$S" /source --bind "$W/work" /work)
+    cwd=/work
+    ;;
+  *)
+    printf '{"exit_code":64,"stdout":"","stderr":"invalid job mode","stdout_truncated":false,"stderr_truncated":false}\n' > "$O/result.json"
+    exit 0
+    ;;
+esac
+
+exec /usr/bin/bwrap \
+  --unshare-all --die-with-parent \
+  --new-session --clearenv \
+  --setenv HOME /tmp/home \
+  --setenv PATH "$R/bin:/usr/bin" \
+  --setenv HTTPS_PROXY http://127.0.0.1:18889 \
+  --setenv HTTP_PROXY http://127.0.0.1:18889 \
+  --ro-bind /usr /usr \
+  --ro-bind-try /lib /lib \
+  --ro-bind-try /lib64 /lib64 \
+  --ro-bind /etc/ssl/certs /etc/ssl/certs \
+  --ro-bind "$R" "$R" \
+  --ro-bind /run/ale-swarm-bridge /bridge \
+  --ro-bind "$Q" /request.txt \
+  --ro-bind "$M" /request.mode \
+  "${mounts[@]}" \
+  --bind "$O" /output \
+  --proc /proc --dev /dev \
+  --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+  --chdir / \
+  /usr/bin/sh -eu -c '
+mkdir -p "$HOME"
+IFS= read -r COPILOT_GITHUB_TOKEN || test -n "${COPILOT_GITHUB_TOKEN:-}"
+export COPILOT_GITHUB_TOKEN
+IFS= read -r mode < /request.mode
+if [ "$mode" = change ]; then cd /work; else cd /source; fi
+
+socat TCP4-LISTEN:18889,bind=127.0.0.1,reuseaddr,fork \
+  UNIX-CONNECT:/bridge/proxy.sock &
+sleep 1
+ulimit -f 256
+
+set +e
+node /opt/ale-swarm/runtime-1.0.121/node_modules/@github/copilot/npm-loader.js \
+  --model auto \
+  --disable-builtin-mcps \
+  --secret-env-vars=COPILOT_GITHUB_TOKEN \
+  "$@" \
+  --no-ask-user \
+  -p "$(cat /request.txt)" </dev/null \
+  > /tmp/analysis.stdout 2> /tmp/analysis.stderr
+exit_code=$?
+set -e
+
+python3 - "$exit_code" <<'PY'
+import json
+import os
+import sys
+
+def read_bounded(path, limit):
+    with open(path, "rb") as source:
+        value = source.read(limit + 1)
+    return value[:limit].decode("utf-8", errors="replace"), len(value) > limit
+
+stdout, stdout_truncated = read_bounded("/tmp/analysis.stdout", 28 * 1024)
+stderr, stderr_truncated = read_bounded("/tmp/analysis.stderr", 4 * 1024)
+result = {
+    "exit_code": int(sys.argv[1]),
+    "stdout": stdout,
+    "stderr": stderr,
+    "stdout_truncated": stdout_truncated,
+    "stderr_truncated": stderr_truncated,
+}
+fd = os.open("/output/result.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(fd, "w", encoding="utf-8") as output:
+    json.dump(result, output, ensure_ascii=False, separators=(",", ":"))
+    output.flush()
+    os.fsync(output.fileno())
+PY
+exit 0
+' sh "${tool_args[@]}" < "$CREDENTIALS_DIRECTORY/copilot.token"

@@ -50,3 +50,40 @@ al processo: non garantisce idempotenza tra riavvii o processi concorrenti.
 L'autenticazione prova l'identita, non sostituisce policy, lock o
 autorizzazione umana. Questa interfaccia e esclusivamente di simulazione,
 non e un dispatcher o un servizio di produzione.
+
+## Executor Lab del backend Photaxon
+
+Il forced command `swarm-lab-execute` passa da `dispatch-job` e usa
+`ale-swarm-job@.service`; `ragno-swarm-worker` sopra resta un prototipo
+separato e non viene usato come prova o fallback.
+
+Le descrizioni normali sono sempre `read_only`: il backend Rust viene copiato
+in uno snapshot filtrato, montato read-only in `/source`; sono esclusi
+secrets, credenziali, database, foto e dati operativi. Il processo Copilot gira
+come `swarm-lab` senza sudo, shell o accesso al checkout; può usare solo
+`view`, `glob` e `grep`. Il risultato è JSON con exit code, hash dello
+snapshot, file ispezionati e citazioni verificate contro path, linea e testo
+sorgente. Output assente, malformato o senza evidenze non completa il job.
+
+Una modifica richiede invece una descrizione JSON firmata con forma esatta:
+
+```json
+{"mode":"change","task":"...","apply":true,"allowed_paths":["rust/src/api/cabinets.rs"],"service":"photaxon-api.service"}
+```
+
+Il valore `apply: true` è un’autorizzazione esplicita del chiamante. Il
+dispatcher accetta solo path `.rs` elencati sotto `rust/src` e il solo servizio
+`photaxon-api.service`. Copilot può modificare esclusivamente `/work`, una
+copia temporanea; non riceve sudo, shell o accesso in scrittura al progetto.
+Il dispatcher verifica il diff contro l’allowlist e lo stato sorgente, esegue
+fmt/test/build offline in Bubblewrap come utente non-root, salva backup
+privati, applica atomicamente file e binario e riavvia la user unit `ragno`.
+Se validazione o restart falliscono, la richiesta non viene completata e
+vengono ripristinati sorgenti e binario. Il job GPS diagnostico non usa questo
+modo.
+
+Il deploy richiede il root admin RAGNO e `deploy/install-executor.sh` con una
+worktree pulita più il root Photaxon autorizzato. Il root viene salvato solo in
+`/var/lib/ale-swarm-lab/photaxon-root` (root:root, 0600), mai nel repository.
+L'installer fa backup dei due forced-command script e rifiuta modifiche
+implicite alla unit systemd o alle authorized_keys.
