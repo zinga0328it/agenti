@@ -56,7 +56,14 @@ nessuna credenziale o informazione di accesso è inclusa in questo report.
 
 ### Blocchi live precisi
 
-- `aaa` e `zinga` non dispongono di sudo batch; non e stato possibile creare
+- Autorizzazione sudo interattiva tentata il 2026-12-08 su AAA e ZINGA con
+  sessione TTY singola e doppia; entrambi i server hanno risposto
+  `PTY allocation request failed on channel 0`. Il prompt `sudo -v` non e stato
+  raggiunto, quindi `sudo -l` non e stato eseguito e nessuna password e stata
+  richiesta o salvata in chat, script o log.
+- `sudo -n` e insufficiente per dimostrare assenza di sudo, ma la negazione
+  del PTY impedisce qui la procedura interattiva autorizzata dal titolare.
+- `aaa` e `zinga` non hanno esposto sudo batch; non e stato possibile creare
   account/forced command, modificare authorized_keys oppure registrare identita
   nel database broker live.
 - Il sorgente ZINGA pubblicato nel ramo dedicato espone solo challenge,
