@@ -247,3 +247,19 @@ nessun merge o deploy automatico.
   `origin/pc_ale_swarm`. L'analisi progettuale RAGNO resta bloccata dal worker
   simulato e dall'assenza del checkout/scope FiberSpider nel percorso
   disponibile.
+
+## Follow-up deploy e migrazione DB Lab (2026-12-08)
+
+- Fornito dall'operatore il percorso autorizzato FiberSpider
+  `/home/ragno/apps/photaxon`; nessun accesso di lettura al gestionale e'
+  ancora stato effettuato.
+- Distribuito il centralino dal commit pubblicato in worktree pulita, backup
+  `swarm.backup-cross-db-20261208T172022Z`; tunnel e server MCP ALE riavviati.
+- Il primo `swarm_get_job_result` live ha rivelato che il DB Lab esistente non
+  aveva `job_results`; il test precedente chiamava `init_schema()` e non
+  riproduceva un DB legacy. `open_lab_db()` ora assicura la migrazione
+  additiva; il test MCP elimina la tabella prima dell'avvio e verifica che
+  venga ricreata e che il recupero funzioni.
+- Gate locali sul codice corretto: fmt, test all-targets con il test live AAA
+  disattivato, Clippy e build release superati. Il binario corretto non e'
+  ancora ridistribuito e nessun incarico di analisi e' stato lanciato.

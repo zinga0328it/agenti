@@ -54,6 +54,10 @@ async fn stdio_server_supports_mcp_and_swarm_job_lifecycle() {
     let lab_database = std::env::temp_dir().join(format!("ragno-lab-{}.db", Uuid::new_v4()));
     let lab_db = Database::new(&lab_database).await.unwrap();
     lab_db.init_schema().await.unwrap();
+    sqlx::query("DROP TABLE job_results")
+        .execute(lab_db.pool())
+        .await
+        .unwrap();
     let lab_registry = Registry::new(lab_db.clone());
     let lab_node = lab_registry.register_node(NodeRole::Ragno).await.unwrap();
     let lab_project = lab_registry

@@ -577,7 +577,12 @@ async fn open_lab_db() -> Result<Option<Database>, String> {
     let Some(path) = configured_lab_db_path()? else {
         return Ok(None);
     };
-    Database::new(&path).await.map(Some).map_err(database_error)
+    let database = Database::new(&path).await.map_err(database_error)?;
+    database
+        .ensure_job_results_schema()
+        .await
+        .map_err(database_error)?;
+    Ok(Some(database))
 }
 
 async fn has_project(db: &Database, id: &str) -> Result<bool, String> {
