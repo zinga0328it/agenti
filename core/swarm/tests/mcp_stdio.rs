@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{ChildStdin, ChildStdout, Command, Stdio};
+use swarm::{Database, NodeRole, Registry};
 use uuid::Uuid;
 
 fn request(
@@ -48,12 +49,33 @@ fn call_tool(
     structured_content
 }
 
-#[test]
-fn stdio_server_supports_mcp_and_swarm_job_lifecycle() {
+#[tokio::test]
+async fn stdio_server_supports_mcp_and_swarm_job_lifecycle() {
     let database = std::env::temp_dir().join(format!("ale-swarm-{}.db", Uuid::new_v4()));
+    let lab_database = std::env::temp_dir().join(format!("ragno-lab-{}.db", Uuid::new_v4()));
+    let lab_db = Database::new(&lab_database).await.unwrap();
+    lab_db.init_schema().await.unwrap();
+    let lab_registry = Registry::new(lab_db.clone());
+    let lab_node = lab_registry.register_node(NodeRole::Ragno).await.unwrap();
+    let lab_project = lab_registry
+        .create_project("RAGNO Lab integration")
+        .await
+        .unwrap();
+    let lab_agent = lab_registry
+        .register_agent(&lab_project.id, "backend-project")
+        .await
+        .unwrap();
+    lab_registry
+        .bind_agent_to_node(&lab_agent.id, &lab_node.id)
+        .await
+        .unwrap();
+    drop(lab_registry);
+    drop(lab_db);
+
     let mut child = Command::new(env!("CARGO_BIN_EXE_swarm"))
         .args(["mcp", "--db", database.to_str().unwrap()])
         .env_remove("SWARM_RAGNO_CONFIG")
+        .env("SWARM_LAB_DB_PATH", &lab_database)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -86,10 +108,30 @@ fn stdio_server_supports_mcp_and_swarm_job_lifecycle() {
 
     let listed = request(&mut stdin, &mut stdout, 2, "tools/list", json!({}));
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 37);
+    assert_eq!(tools.len(), 45);
+    for name in [
+        "swarm_node_status",
+        "swarm_list_specialists",
+        "swarm_run_readonly_check",
+        "swarm_get_job_result",
+    ] {
+        assert_eq!(tools.iter().filter(|tool| tool["name"] == name).count(), 1);
+    }
     assert!(tools
         .iter()
-        .any(|tool| tool["name"] == "aaa_swarm_dispatch_readonly_check"));
+        .any(|tool| tool["name"] == "aaa_swarm_list_specialists"));
+    assert!(tools
+        .iter()
+        .any(|tool| tool["name"] == "aaa_swarm_run_readonly_check"));
+    assert!(tools
+        .iter()
+        .any(|tool| tool["name"] == "swarm_list_ai_agents"));
+    assert!(tools
+        .iter()
+        .any(|tool| tool["name"] == "swarm_run_codex_agent"));
+    assert!(tools
+        .iter()
+        .any(|tool| tool["name"] == "swarm_run_codex_security_agent"));
     assert!(tools
         .iter()
         .any(|t| t["name"] == "swarm_dispatch_ragno_lab"));
@@ -101,6 +143,11 @@ fn stdio_server_supports_mcp_and_swarm_job_lifecycle() {
 
     let nodes = call_tool(&mut stdin, &mut stdout, 3, "swarm_list_nodes", json!({}));
     assert!(nodes["items"].is_array());
+    assert!(nodes["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|node| node["id"] == lab_node.id));
     let source_node = call_tool(
         &mut stdin,
         &mut stdout,
@@ -117,6 +164,55 @@ fn stdio_server_supports_mcp_and_swarm_job_lifecycle() {
     );
     let projects = call_tool(&mut stdin, &mut stdout, 6, "swarm_list_projects", json!({}));
     assert!(projects["items"].is_array());
+    assert!(projects["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|project| project["id"] == lab_project.id));
+    let lab_agents = call_tool(
+        &mut stdin,
+        &mut stdout,
+        21,
+        "swarm_list_agents",
+        json!({ "project_id": lab_project.id }),
+    );
+    assert!(lab_agents["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|agent| agent["id"] == lab_agent.id));
+    let lab_specialists = call_tool(
+        &mut stdin,
+        &mut stdout,
+        22,
+        "swarm_list_specialists",
+        json!({ "node_id": lab_node.id }),
+    );
+    assert!(lab_specialists["specialists"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|specialist| specialist["agent_id"] == lab_agent.id));
+    let lab_check = request(
+        &mut stdin,
+        &mut stdout,
+        23,
+        "tools/call",
+        json!({
+            "name": "swarm_run_readonly_check",
+            "arguments": {
+                "node_id": lab_node.id,
+                "specialist_id": "backend-project",
+                "operation": "system",
+                "payload": { "check": "system" }
+            }
+        }),
+    );
+    assert_eq!(lab_check["result"]["isError"], true);
+    assert!(lab_check["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("fixed backend-project hostname check"));
     let project = call_tool(
         &mut stdin,
         &mut stdout,
@@ -244,4 +340,5 @@ fn stdio_server_supports_mcp_and_swarm_job_lifecycle() {
     assert!(status.success());
 
     let _ = std::fs::remove_file(database);
+    let _ = std::fs::remove_file(lab_database);
 }

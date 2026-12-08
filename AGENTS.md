@@ -123,6 +123,23 @@ Il repository conserva la copia versionata "di riferimento" (in
 `infra/`/`core/`) e lo script di deploy controllato (in `scripts/`); il
 deploy reale sul server resta un'azione esplicita, mai implicita.
 
+## 5.1. Test reali; simulazioni vietate come prova
+
+Per richieste di test o verifica di PC, nodi, connettori e flussi end-to-end e'
+vietato usare simulation worker, mock, fixture, dry-run o esiti preconfezionati
+come sostituti del percorso reale. Non invocare `swarm_dispatch_ragno_simulation`
+per verificare PC, connettori o il collegamento ALE/ZINGA/RAGNO. Una
+simulazione non e' mai una prova live e non puo' essere riportata come tale.
+
+I test unitari con mock sono ammessi solo per verificare logica locale e devono
+essere etichettati come test locali; non provano connettivita', autenticazione,
+rotazione, esecuzione remota o salute del PC. Un test live richiede il
+connettore reale, il nodo atteso e un'operazione non mutativa o esplicitamente
+autorizzata; il report deve citare l'esito restituito dal sistema remoto.
+Se il percorso live non e' disponibile o viene rifiutato, fermarsi, riportare
+"NON VERIFICATO" con il punto esatto del blocco e correggere quel percorso.
+Non sostituire il test mancante con una simulazione e non dichiarare successo.
+
 ## 6. Cosa NON deve mai finire nel Git
 
 Non commitare mai, in nessun ramo:

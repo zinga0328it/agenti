@@ -104,13 +104,14 @@ L'automazione può preparare configurazioni, orchestrare migrazioni e misurare l
 
 ## 6. Stato verificabile e roadmap Super IDE
 
-**Nucleo operativo, verifiche al 7 dicembre 2026:**
-- Connettore MCP con 36 strumenti esposti; operazioni di sviluppo locale su Einstein separate dal percorso distribuito.
+**Nucleo operativo, verifiche all'8 dicembre 2026:**
+- Connettore MCP con 45 strumenti sul binario aggiornato; operazioni di sviluppo locale su Einstein separate dal percorso distribuito.
 - Creazione di progetti e cartelle, lettura, scrittura, modifica e ripristino di file; esecuzione Python e test Lean/Lake verificati direttamente tramite MCP.
-- Registro sciame: 15 agenti associati a RAGNO; una precedente esecuzione di laboratorio RAGNO è stata completata. La piena autonomia dei 15 agenti non è attestata.
-- Il registro Rust/MCP riconosce il ruolo `AAA`; al 2026-12-08 il nodo AAA non è stato registrato. È riuscita una sessione SSH key-only autorizzata per un inventario strettamente read-only; il percorso SSH diretto Yggdrasil è invece stato rifiutato. Nessun dato PostgreSQL, configurazione o segreto è stato letto e nessun servizio è stato modificato.
-- Executor isolato per Codex e Codex Security disponibile nel container con rete OpenAI allowlist. Il controllo MCP `ale_dev_auth_status` ha riportato entrambi i profili `authenticated=false`; il dry-run Security è riuscito, ma non sono state eseguite deleghe o scansioni reali senza login.
-- I test automatici del repository, il test MCP release, il dry-run Security e il controllo del proxy sono verifiche locali; non equivalgono a una certificazione di sicurezza o al collaudo del gestionale AAA.
+- Registro sciame: 15 agenti associati a RAGNO. Un controllo read-only `backend-project/hostname` è stato autorizzato da ZINGA e completato dal forced command con stato `runner_completed`; l'executor non ha restituito il valore hostname, quindi non e' attestato un inventario live. La discovery ChatGPT mostra ancora ALE e AAA, mentre il server tunnel installato vede tutti e tre i nodi. La piena autonomia dei 15 agenti non e' attestata.
+- AAA è registrato come `node-aaa` con 20 agenti read-only e bootstrap systemd/socket attivo al riavvio. Il one-call MCP live `aaa_swarm_run_readonly_check` ha ottenuto un permit ZINGA, ruotato la credenziale e restituito `Python 3.14.4` con `mutates_production=false`.
+- Codex e Codex Security sono due agenti ALE separati (`agent-codex`, `agent-codex-security`) nei container isolati, non processi sul PC AAA. `ale_dev_auth_status` ha riportato entrambi `authenticated=true`; in questa verifica non sono state lanciate deleghe o scansioni complete.
+- ZINGA ha autorizzato e firmato il permit AAA live dopo l'allineamento del forced command ALE. Challenge, autenticazione, permit e rotazione sono stati verificati nel percorso end-to-end.
+- Gate del 2026-12-08: ALE 54 test lib, 10 bin, 1 MCP stdio e Clippy; AAA 59 test lib, 11 bin e MCP stdio; ZINGA 20 test lib, 5 wire, 4 anti-flood, 4 enrollment e 2 revoke. Sono verifiche software, non una certificazione di sicurezza o un collaudo di tutti i 20 check AAA live.
 
 **Prossimi traguardi:** collaudo end-to-end degli agenti, gestione completa Git locale e diff, ricerca semantica e indicizzazione, diagnostica e debugger, gestione dipendenze e artefatti, concorrenza e cancellazione dei job, autorizzazioni per cliente, rilascio controllato e riproducibilità, monitoraggio hardware, migrazione e recupero dei nodi. Il consiglio autonomo e la presidenza mensile sono requisiti di governance da completare e collaudare.
 

@@ -9,19 +9,38 @@ use tokio::process::Command;
 use tokio::time::{timeout, Duration};
 
 const MAX_FRAME: usize = 16 * 1024;
+pub const AAA_PROJECT_ID: &str = "project-aaa-specialists";
+pub const AAA_PROJECT_NAME: &str = "AAA Specialists";
+pub const AAA_NODE_ID: &str = "node-aaa";
+
+pub const AAA_SPECIALISTS: &[(&str, &str)] = &[
+    ("aaa-hardware", "hardware"),
+    ("aaa-boot", "boot"),
+    ("aaa-services", "services"),
+    ("aaa-network", "network"),
+    ("aaa-yggdrasil", "yggdrasil"),
+    ("aaa-edge-network", "edge_network"),
+    ("aaa-identity", "identity"),
+    ("aaa-security", "security"),
+    ("aaa-containers", "containers"),
+    ("aaa-postgresql", "postgresql"),
+    ("aaa-application", "application"),
+    ("aaa-python", "python"),
+    ("aaa-dipendenti-api", "dipendenti_api"),
+    ("aaa-ftth", "ftth"),
+    ("aaa-torciabook", "torciabook"),
+    ("aaa-backup", "backup"),
+    ("aaa-scheduling", "scheduling"),
+    ("aaa-observability", "observability"),
+    ("aaa-updates", "updates"),
+    ("aaa-peripherals", "peripherals"),
+];
 
 pub fn valid_specialist(specialist: &str) -> Option<&'static str> {
-    match specialist {
-        "aaa-hardware" => Some("hardware"),
-        "aaa-services" => Some("services"),
-        "aaa-postgresql" => Some("postgresql"),
-        "aaa-python" => Some("python"),
-        "aaa-yggdrasil" => Some("yggdrasil"),
-        "aaa-backup" => Some("backup"),
-        "aaa-security" => Some("security"),
-        "aaa-application" => Some("application"),
-        _ => None,
-    }
+    AAA_SPECIALISTS
+        .iter()
+        .find(|(id, _)| *id == specialist)
+        .map(|(_, operation)| *operation)
 }
 
 #[derive(Deserialize)]
@@ -54,17 +73,7 @@ pub async fn reserve(
     if parsed.to_string() != uuid || payload.is_empty() || payload.len() > 8192 {
         return Err(Error::Denied);
     }
-    if !matches!(
-        specialist,
-        "aaa-hardware"
-            | "aaa-services"
-            | "aaa-postgresql"
-            | "aaa-python"
-            | "aaa-yggdrasil"
-            | "aaa-backup"
-            | "aaa-security"
-            | "aaa-application"
-    ) {
+    if valid_specialist(specialist).is_none() {
         return Err(Error::Denied);
     }
 
@@ -159,13 +168,44 @@ pub async fn execute_ssh(home: &std::path::Path, envelope: &[u8]) -> Result<Stri
             .read_to_end(&mut result)
             .await
             .map_err(|_| Error::Denied)?;
-        if result.len() > MAX_FRAME || !child.wait().await.map_err(|_| Error::Denied)?.success() {
-            return Err(Error::Denied);
-        }
-        String::from_utf8(result).map_err(|_| Error::Denied)
+        let exit_success = child.wait().await.map_err(|_| Error::Denied)?.success();
+        decode_executor_output(&result, exit_success)
     })
     .await
     .map_err(|_| Error::Denied)?
+}
+
+fn decode_executor_output(output: &[u8], exit_success: bool) -> Result<String, Error> {
+    if output.len() > MAX_FRAME {
+        return Err(Error::Denied);
+    }
+    let response = String::from_utf8(output.to_vec()).map_err(|_| Error::Denied)?;
+    if exit_success {
+        return Ok(response);
+    }
+    let is_structured_rejection = serde_json::from_str::<serde_json::Value>(&response)
+        .ok()
+        .is_some_and(|value| value["status"] == "rejected");
+    if is_structured_rejection {
+        Ok(response)
+    } else {
+        Err(Error::Denied)
+    }
+}
+
+fn parse_executor_response(response: &str) -> (&'static str, serde_json::Value) {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(response) else {
+        return (
+            "outcome_unknown",
+            serde_json::json!({"status":"invalid_response"}),
+        );
+    };
+    let status = match value["status"].as_str() {
+        Some("ok") => "runner_completed",
+        Some("rejected") => "invalid_permit",
+        _ => "outcome_unknown",
+    };
+    (status, value)
 }
 
 pub async fn dispatch(
@@ -174,17 +214,15 @@ pub async fn dispatch(
     specialist: &str,
     payload: &[u8],
 ) -> Result<serde_json::Value, Error> {
-    let path = std::env::var_os("SWARM_AAA_SCOPE")
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .ok_or(Error::Denied)?;
-    let scope: Scope = serde_json::from_slice(&std::fs::read(path).map_err(|_| Error::Denied)?)?;
+    let scope = Scope {
+        project_id: AAA_PROJECT_ID.to_string(),
+        agent_id: format!("agent-{specialist}"),
+        node_id: AAA_NODE_ID.to_string(),
+    };
     let home = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
         .filter(|p| p.is_absolute())
         .ok_or(Error::Denied)?;
-
-    reserve(db, &scope, id, specialist, payload).await?;
 
     let output = tokio::process::Command::new("/usr/bin/openssl")
         .args(["pkey", "-in"])
@@ -240,19 +278,14 @@ pub async fn dispatch(
         "payload": serde_json::from_slice::<serde_json::Value>(payload).unwrap_or(serde_json::json!({})),
     }))?;
 
-    let status = match execute_ssh(&home, &envelope).await {
-        Ok(response) => {
-            match serde_json::from_str::<serde_json::Value>(&response)
-                .ok()
-                .and_then(|value| value["status"].as_str().map(str::to_owned))
-                .as_deref()
-            {
-                Some("ok") => "runner_completed",
-                Some("rejected") => "invalid_permit",
-                _ => "outcome_unknown",
-            }
-        }
-        Err(_) => "outcome_unknown",
+    reserve(db, &scope, id, specialist, payload).await?;
+
+    let (status, result) = match execute_ssh(&home, &envelope).await {
+        Ok(response) => parse_executor_response(&response),
+        Err(_) => (
+            "outcome_unknown",
+            serde_json::json!({"status":"outcome_unknown"}),
+        ),
     };
 
     let now = Utc::now().to_rfc3339();
@@ -267,7 +300,12 @@ pub async fn dispatch(
     .await?;
     tx.commit().await?;
 
-    Ok(serde_json::json!({"job_id": id, "status": status}))
+    Ok(serde_json::json!({
+        "job_id": id,
+        "specialist": specialist,
+        "status": status,
+        "result": result,
+    }))
 }
 
 #[cfg(test)]
@@ -278,5 +316,58 @@ mod tests {
     fn reserve_rejects_unknown_specialist_and_empty_payload() {
         assert_eq!(valid_specialist("aaa-python"), Some("python"));
         assert_eq!(valid_specialist("aaa-ragno"), None);
+        assert_eq!(AAA_SPECIALISTS.len(), 20);
+        let specialists = [
+            "aaa-hardware",
+            "aaa-boot",
+            "aaa-services",
+            "aaa-network",
+            "aaa-yggdrasil",
+            "aaa-edge-network",
+            "aaa-identity",
+            "aaa-security",
+            "aaa-containers",
+            "aaa-postgresql",
+            "aaa-application",
+            "aaa-python",
+            "aaa-dipendenti-api",
+            "aaa-ftth",
+            "aaa-torciabook",
+            "aaa-backup",
+            "aaa-scheduling",
+            "aaa-observability",
+            "aaa-updates",
+            "aaa-peripherals",
+        ];
+        assert_eq!(specialists.len(), 20);
+        assert!(specialists.iter().all(|id| valid_specialist(id).is_some()));
+    }
+
+    #[test]
+    fn executor_response_is_returned_to_mcp_as_structured_result() {
+        let (status, result) = parse_executor_response(
+            r#"{"status":"ok","check":"python","stdout":"Python 3.14.4","stderr":"","mutates_production":false}"#,
+        );
+        assert_eq!(status, "runner_completed");
+        assert_eq!(result["stdout"], "Python 3.14.4");
+        assert_eq!(result["mutates_production"], false);
+
+        let (status, result) = parse_executor_response("not-json");
+        assert_eq!(status, "outcome_unknown");
+        assert_eq!(result["status"], "invalid_response");
+    }
+
+    #[test]
+    fn structured_executor_rejection_survives_nonzero_exit() {
+        let output =
+            br#"{"status":"rejected","reason":"invalid permit","mutates_production":false}"#;
+        assert_eq!(
+            decode_executor_output(output, false).unwrap(),
+            std::str::from_utf8(output).unwrap()
+        );
+        assert!(decode_executor_output(b"ssh failure", false).is_err());
+        assert!(
+            decode_executor_output(br#"{"status":"ok","stdout":"Python 3.14.4"}"#, false).is_err()
+        );
     }
 }

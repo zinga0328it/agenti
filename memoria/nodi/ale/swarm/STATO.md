@@ -137,3 +137,55 @@ nessuna approvazione automatica delle proposte; nessuna modifica a firewall,
 Docker, Yggdrasil, PostgreSQL o servizi di produzione senza approvazione
 esplicita. Il rapporto puo' essere pubblicato sul branch ALE per revisione;
 nessun merge o deploy automatico.
+
+## Ripristino route ZINGA LabPermit (8 dicembre 2026)
+
+- Verificato via SSH il signer originale ZINGA `/etc/zinga-identity/lab-permit.key`:
+  32 byte, `root:zinga-identity`, mode `0640`. La fingerprint SHA-256 dei 32 byte
+  pubblici derivati coincide con la trust key ALE `zinga_public.key`; il seed non
+  e' stato esposto.
+- Verificato il binario legacy `/usr/local/libexec/zinga-identity-lab-5efcdda`
+  presente e invariato (SHA-256 `3d82186b862646c768d105213543410c5d5bee9a341de2aeab6c11dce61196ba`).
+- Installato il router allowlistato `/usr/local/libexec/zinga-identity-router`
+  (SHA-256 `1da3c9cdd3d5dac5c089eb438973e8cbc21ed14ea4fa4a7b57fdacdd96aa26ec`).
+  La chiave SSH ALE originale (`SHA256:wF9W...zhg`) ora instrada LabPermit al
+  binario legacy e gli altri wire operation al v1. Le righe AAA e RAGNO in
+  `authorized_keys` sono rimaste invariate; backup remoto:
+  `/var/lib/zinga-identity/.ssh/authorized_keys.backup-original-labpermit-20261208T123456Z`.
+- Collaudo live ZINGA riuscito: challenge SSH con la chiave ALE originale;
+  emissione LabPermit, verifica firma/TTL nel client ALE e revoca della
+  credenziale. Collaudo AAA Python eseguito dopo la modifica: `Python 3.14.4`,
+  `exit_code=0`, nessuna mutazione di produzione.
+- `RAGNO /etc/ale-swarm/lab-zinga-public.key`: **NON VERIFICATO direttamente**.
+  L'identita' SSH RAGNO disponibile e' vincolata a un comando forzato; l'accesso
+  amministrativo alternativo non e' autorizzato. Il ramo RAGNO recuperato espone
+  solo il worker simulato, quindi nessun job RAGNO e' stato inviato. La
+  corrispondenza tra signer ZINGA e file pubblico remoto RAGNO e il check live
+  hostname/system restano **NON COLLAUDATI**.
+- Nessuna chiave e' stata rigenerata o pubblicata; durante il ripristino non sono
+  stati riavviati servizi ZINGA, AAA o RAGNO. La route ZINGA e' ripristinata, ma
+  l'E2E ALE→ZINGA→RAGNO non e' dichiarato completato.
+
+## Dispatcher MCP e check RAGNO live (8 dicembre 2026)
+
+- Il tunnel ChatGPT ALE ora avvia il binario aggiornato dal path
+  `~/.local/libexec/ale-swarm/lab-v1/swarm`, con `aaa-swarm.sqlite` primario e
+  `swarm-lab.db` secondario. Il worker di simulazione non e' configurato nel
+  launcher. Il servizio tunnel utente e' stato riavviato.
+- Il `tools/list` del server installato espone il dispatcher comune e
+  `swarm_list_nodes` restituisce ALE, AAA e RAGNO. Il check RAGNO comune accetta
+  solo `backend-project/hostname`, con payload fisso e scope/binding verificati.
+- Eseguito un solo dispatch firmato sul forced command RAGNO, job
+  `job-e430734c-bb4e-40eb-9ed4-aeae63a6efc3`: risultato `runner_completed`, stato
+  persistito `done`. L'executor remoto ha restituito solo lo stato, non il valore
+  hostname; il dato hostname specifico resta quindi **NON VERIFICABILE**.
+- La discovery degli strumenti ChatGPT del connector restituisce ancora solo
+  `node-ale` e `node-aaa`; il suo `swarm_create_job` non trova l'agent RAGNO,
+  mentre il server tunnel installato vede tutti e tre i nodi. Il limite e' nella
+  registrazione/discovery del connector ChatGPT, non nell'autorizzazione del
+  forced command RAGNO. Nessun job e' stato ritentato; il job di preparazione
+  inutilizzato e' stato marcato `failed`.
+- Non sono stati creati agenti o rigenerate chiavi. Il file pubblico remoto
+  RAGNO `/etc/ale-swarm/lab-zinga-public.key` resta non leggibile tramite
+  l'identita' forzata disponibile; la sua corrispondenza col signer resta
+  **NON VERIFICATA**. Solo il servizio tunnel utente e' stato riavviato.

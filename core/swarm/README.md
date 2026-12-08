@@ -11,8 +11,11 @@ verso agenti e nodi e un solo nodo associabile a ciascun agente. La creazione
 dello schema aggiunge la tabella senza modificare i record esistenti; non viene
 creata alcuna associazione automatica.
 
-L'operatore locale associa esplicitamente un agente già registrato a un nodo:
 
+La procedura per onboarding dei PC, test dei connettori e contributi GitHub e'
+documentata in [NODE_ONBOARDING_AND_GITHUB.md](NODE_ONBOARDING_AND_GITHUB.md).
+L'operatore locale associa esplicitamente un agente già registrato a un nodo:
+Il connettore esistente espone 41 tool. Le funzioni swarm mantengono le
 ```bash
 cargo run -- bind-agent --agent-id agent-ID --node-id RAGNO-ID --db ./swarm.db
 ```
@@ -37,7 +40,10 @@ L'host MCP deve avviare questo comando come server stdio per Lia.
 `swarm_register_node` accetta anche il ruolo `AAA`; il record non certifica
 raggiungibilita' o inventario del nodo.
 
-Il connettore esistente espone 36 tool. Le funzioni swarm mantengono le
+Per onboarding di PC, test connettori e flusso GitHub consultare
+[NODE_ONBOARDING_AND_GITHUB.md](NODE_ONBOARDING_AND_GITHUB.md).
+
+Il connettore esistente espone 41 tool. Le funzioni swarm mantengono le
 operazioni di coordinamento; i tool `ale_dev_*` operano invece su tutti i
 progetti sotto `/home/ale/einstein`. `project_id` e' un percorso relativo
 (per esempio `einstein-gravity-lab` o `einstein-gravity-lab/src`); `.` indica
@@ -96,8 +102,9 @@ al posto di `device`; il CLI legge il segreto da stdin, direttamente nel
 terminale, mai in un prompt MCP o argomento shell. Le due directory sono
 separate e private (permessi 0700; `auth.json` deve essere leggibile solo dal proprietario) e
 montate read-only nei task. L'auth viene copiata in tmpfs effimero; lo stato
-si controlla con `ale_dev_auth_status`. Al 2026-12-07 entrambi i profili
-risultano `authenticated=false` finche' l'operatore non completa il login.
+si controlla con `ale_dev_auth_status`. Al 2026-12-08 entrambi i profili
+risultano `authenticated=true`; verificare comunque lo stato prima di avviare
+un task.
 Copilot continua a usare solo tool di lettura/modifica file. Codex esegue il
 lavoro senza conferme usando il bypass solo dentro il container esterno, che
 non ha accesso ai file host fuori dal
@@ -132,8 +139,12 @@ entrambi i profili auth risultano ancora false.
 Non sono esposti shell generica, comandi host arbitrari, accesso fuori da
 Einstein, credenziali, operazioni di sistema, endpoint HTTP o deploy.
 
-Il solo tool con effetto remoto e `swarm_dispatch_ragno_simulation`, che
-accetta `job_id` e `description`. Il dispatcher ricava l'agente dal job e
+I tool con effetto remoto sono `swarm_dispatch_ragno_simulation` e
+`aaa_swarm_run_readonly_check`. Il primo accetta `job_id` e `description`;
+il secondo seleziona uno specialista AAA da una allowlist di 20 ruoli, crea
+il job e richiede a ZINGA un permit firmato prima del forced executor. Entrambi
+restituiscono l'esito strutturato alla chat e non espongono shell arbitraria.
+Il dispatcher RAGNO ricava l'agente dal job e
 accetta soltanto ruoli nel catalogo statico del worker RAGNO; la destinazione
 deve essere il nodo RAGNO specificato da `node_id` nella configurazione locale
 e coincidere con l'associazione persistente dell'agente. Agenti non associati
@@ -155,14 +166,10 @@ RAGNO gestisce autonomamente il collegamento a ZINGA.
 `swarm_submit_proposal` registra una proposta come dati, con `content`:
 `agent_id`, `project_id`, `involved_agents`, `objective`, `motivation`,
 `risks`, `paths` e `actions`. Gli agenti devono essere registrati nello
-stesso progetto. Le identita dichiarate via MCP **non sono autenticate**.
 `swarm_list_proposals` e `swarm_get_proposal` restituiscono l'ultima
 revisione, ID e impronta SHA256. Per una revisione inviare un nuovo
-`content` e `previous` con `id`, `revision` e `fingerprint` correnti;
 solo una proposta pending o con revisione richiesta puo essere rivista.
-Le versioni precedenti rimangono nel database.
 
-Le decisioni non sono esposte via MCP. La vecchia CLI non registra decisioni:
 le righe non firmate gia presenti in `proposal_decisions` restano solo
 storiche, e lo stato viene mostrato con prefisso `historical_`. Le nuove
 decisioni passano dal modulo `presidency_auth`: `DecisionSigner` firma i

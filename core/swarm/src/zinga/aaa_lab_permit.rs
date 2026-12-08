@@ -4,6 +4,32 @@ use ed25519_dalek::{Signature, VerifyingKey};
 pub const AAA_DOMAIN: &[u8] = b"ale-swarm/zinga/aaa/task/v1\0";
 const PERMIT_LIFETIME: i64 = 90;
 
+pub fn valid_scope(specialist: &str, operation: &str) -> bool {
+    matches!(
+        (specialist, operation),
+        ("aaa-hardware", "hardware")
+            | ("aaa-boot", "boot")
+            | ("aaa-services", "services")
+            | ("aaa-network", "network")
+            | ("aaa-yggdrasil", "yggdrasil")
+            | ("aaa-edge-network", "edge_network")
+            | ("aaa-identity", "identity")
+            | ("aaa-security", "security")
+            | ("aaa-containers", "containers")
+            | ("aaa-postgresql", "postgresql")
+            | ("aaa-application", "application")
+            | ("aaa-python", "python")
+            | ("aaa-dipendenti-api", "dipendenti_api")
+            | ("aaa-ftth", "ftth")
+            | ("aaa-torciabook", "torciabook")
+            | ("aaa-backup", "backup")
+            | ("aaa-scheduling", "scheduling")
+            | ("aaa-observability", "observability")
+            | ("aaa-updates", "updates")
+            | ("aaa-peripherals", "peripherals")
+    )
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AaaLabPermit {
@@ -21,20 +47,9 @@ pub struct AaaLabPermit {
 impl AaaLabPermit {
     pub fn verify(&self, payload: &[u8], key: &VerifyingKey) -> Result<(), Error> {
         let now = time()?;
-        let valid_specialist = matches!(
-            (self.specialist.as_str(), self.operation.as_str()),
-            ("aaa-hardware", "hardware")
-                | ("aaa-services", "services")
-                | ("aaa-postgresql", "postgresql")
-                | ("aaa-python", "python")
-                | ("aaa-yggdrasil", "yggdrasil")
-                | ("aaa-backup", "backup")
-                | ("aaa-security", "security")
-                | ("aaa-application", "application")
-        );
         if self.sender != "node:ale"
             || self.recipient != "aaa"
-            || !valid_specialist
+            || !valid_scope(&self.specialist, &self.operation)
             || self.issued_at < 0
             || self.issued_at > now
             || self.expires_at <= now
@@ -76,17 +91,7 @@ impl<T: Transport> Client<T> {
     ) -> Result<AaaLabPermit, Error> {
         if self.identity.kind != Kind::Node
             || self.identity.name != "ale"
-            || !matches!(
-                (specialist, operation),
-                ("aaa-hardware", "hardware")
-                    | ("aaa-services", "services")
-                    | ("aaa-postgresql", "postgresql")
-                    | ("aaa-python", "python")
-                    | ("aaa-yggdrasil", "yggdrasil")
-                    | ("aaa-backup", "backup")
-                    | ("aaa-security", "security")
-                    | ("aaa-application", "application")
-            )
+            || !valid_scope(specialist, operation)
             || payload.is_empty()
             || payload.len() > 8192
         {
@@ -126,14 +131,54 @@ impl<T: Transport> Client<T> {
                 permit,
                 replacement,
             } if identity == self.identity => {
-                permit.verify(payload, trusted_key)?;
+                permit
+                    .verify(payload, trusted_key)
+                    .map_err(|_| Error::InvalidAaaPermit)?;
                 self.credential = Some(match replacement {
                     Some(value) => issued(value)?,
                     None => credential,
                 });
                 Ok(permit)
             }
-            _ => Err(Error::Rejected),
+            Response::Rejected => Err(Error::AaaPermitRejected),
+            _ => Err(Error::Protocol),
         }
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::valid_scope;
+
+    #[test]
+    fn exactly_twenty_specialist_operation_pairs_are_allowed() {
+        let scopes = [
+            ("aaa-hardware", "hardware"),
+            ("aaa-boot", "boot"),
+            ("aaa-services", "services"),
+            ("aaa-network", "network"),
+            ("aaa-yggdrasil", "yggdrasil"),
+            ("aaa-edge-network", "edge_network"),
+            ("aaa-identity", "identity"),
+            ("aaa-security", "security"),
+            ("aaa-containers", "containers"),
+            ("aaa-postgresql", "postgresql"),
+            ("aaa-application", "application"),
+            ("aaa-python", "python"),
+            ("aaa-dipendenti-api", "dipendenti_api"),
+            ("aaa-ftth", "ftth"),
+            ("aaa-torciabook", "torciabook"),
+            ("aaa-backup", "backup"),
+            ("aaa-scheduling", "scheduling"),
+            ("aaa-observability", "observability"),
+            ("aaa-updates", "updates"),
+            ("aaa-peripherals", "peripherals"),
+        ];
+        assert_eq!(scopes.len(), 20);
+        assert!(scopes
+            .iter()
+            .all(|(specialist, operation)| valid_scope(specialist, operation)));
+        assert!(!valid_scope("aaa-hardware", "services"));
+        assert!(!valid_scope("aaa-unlisted", "hardware"));
     }
 }

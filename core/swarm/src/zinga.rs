@@ -28,6 +28,10 @@ pub enum Error {
     Invalid,
     #[error("ZINGA rejected the request")]
     Rejected,
+    #[error("ZINGA rejected the AAA permit request")]
+    AaaPermitRejected,
+    #[error("ZINGA-issued AAA permit failed local verification")]
+    InvalidAaaPermit,
     #[error("ZINGA unavailable or disconnected")]
     Unavailable,
     #[error("ZINGA response timed out")]

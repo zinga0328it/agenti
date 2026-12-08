@@ -57,4 +57,64 @@ async fn live_ale_requests_signed_aaa_python_permit() {
     assert_eq!(permit.recipient, "aaa");
     assert_eq!(permit.specialist, "aaa-python");
     assert_eq!(permit.operation, "python");
+
+    let payload_value = serde_json::json!({"check":"python"});
+    let payload_canonical = serde_json::to_vec(&payload_value).unwrap();
+    let envelope = serde_json::json!({
+        "permit": permit,
+        "payload": payload_value,
+    });
+    let mut child = tokio::process::Command::new("/usr/bin/ssh")
+        .args([
+            "-F",
+            "/dev/null",
+            "-6",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "IdentitiesOnly=yes",
+            "-o",
+            "IdentityAgent=none",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            "GlobalKnownHostsFile=/dev/null",
+            "-o",
+            "ClearAllForwardings=yes",
+            "-o",
+            "ConnectTimeout=5",
+        ])
+        .arg("-o")
+        .arg(format!(
+            "UserKnownHostsFile={}",
+            home.join(".config/ale-swarm/aaa-v1/known_hosts").display()
+        ))
+        .arg("-i")
+        .arg(home.join(".ssh/id_ed25519_swarm_aaa"))
+        .arg("-p")
+        .arg("2224")
+        .arg("aaa-swarm-executor@200:421e:6385:4a8b:dca7:cfb:197f:e9c3")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use tokio::io::AsyncWriteExt;
+    let mut stdin = child.stdin.take().unwrap();
+    stdin
+        .write_all(format!("{}\n", envelope).as_bytes())
+        .await
+        .unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().await.unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(response["status"], "ok");
+    assert_eq!(response["check"], "python");
+    assert!(!payload_canonical.is_empty());
 }

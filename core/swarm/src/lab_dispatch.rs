@@ -21,6 +21,15 @@ pub enum Error {
     Json(#[from] serde_json::Error),
 }
 
+pub fn configured_scope() -> Result<Scope, Error> {
+    let path = std::env::var_os("SWARM_LAB_SCOPE")
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or(Error::Denied)?;
+    let raw = std::fs::read(path).map_err(|_| Error::Denied)?;
+    serde_json::from_slice(&raw).map_err(Error::from)
+}
+
 pub async fn reserve(
     db: &Database,
     scope: &Scope,
@@ -152,14 +161,7 @@ pub async fn dispatch(
     id: &str,
     description: &str,
 ) -> Result<serde_json::Value, Error> {
-    let path = std::env::var_os("SWARM_LAB_SCOPE")
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .ok_or(Error::Denied)?;
-
-    let raw = std::fs::read(path).map_err(|_| Error::Denied)?;
-
-    let scope: Scope = serde_json::from_slice(&raw)?;
+    let scope = configured_scope()?;
 
     let home = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
@@ -168,34 +170,35 @@ pub async fn dispatch(
 
     let payload = reserve(db, &scope, id, description).await?;
 
-    let status = match crate::lab_client::issue_envelope(&home, &payload).await {
+    let (status, executor_result) = match crate::lab_client::issue_envelope(&home, &payload).await {
         Ok(envelope) => match crate::lab_transport::execute(&home, &envelope).await {
-            Ok(response) => {
-                match serde_json::from_str::<serde_json::Value>(&response)
-                    .ok()
-                    .as_ref()
-                    .and_then(|v| v["status"].as_str())
-                {
-                    Some("runner_completed") => "runner_completed",
-                    Some("execution_failed") => "execution_failed",
-                    Some("invalid_permit") => "invalid_permit",
-                    Some("invalid_request") => "invalid_request",
-                    Some("denied") => "denied",
-                    Some("busy") => "busy",
-                    Some("duplicate_or_conflict") => "duplicate_or_conflict",
-                    _ => "outcome_unknown",
+            Ok(response) => match serde_json::from_str::<serde_json::Value>(&response) {
+                Ok(value) => {
+                    let status = match value["status"].as_str() {
+                        Some("runner_completed") => "runner_completed",
+                        Some("execution_failed") => "execution_failed",
+                        Some("invalid_permit") => "invalid_permit",
+                        Some("invalid_request") => "invalid_request",
+                        Some("denied") => "denied",
+                        Some("busy") => "busy",
+                        Some("duplicate_or_conflict") => "duplicate_or_conflict",
+                        _ => "outcome_unknown",
+                    };
+                    (status, Some(value))
                 }
-            }
-            Err(_) => "outcome_unknown",
+                Err(_) => ("outcome_unknown", None),
+            },
+            Err(_) => ("outcome_unknown", None),
         },
-        Err(_) => "authorization_failed",
+        Err(_) => ("authorization_failed", None),
     };
 
     finish(db, id, status).await?;
 
     Ok(serde_json::json!({
         "job_id": id,
-        "status": status
+        "status": status,
+        "executor_result": executor_result
     }))
 }
 

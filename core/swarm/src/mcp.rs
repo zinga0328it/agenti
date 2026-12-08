@@ -3,6 +3,7 @@
 
 use crate::{Broker, Database, Dispatcher, NodeRole, RagnoDispatcher, Registry};
 use serde_json::{json, Map, Value};
+use std::path::PathBuf;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 const SERVER_NAME: &str = "ale-swarm-lia";
@@ -12,6 +13,12 @@ const MAX_PROJECT_NAME_LENGTH: usize = 128;
 const MAX_AGENT_ROLE_LENGTH: usize = 64;
 const MAX_MESSAGE_LENGTH: usize = 16 * 1024;
 const MESSAGE_TYPES: &[&str] = &["TASK", "STATUS", "RESULT", "ERROR"];
+const AI_AGENT_PROJECT_ID: &str = "project-ai-specialists";
+const AI_AGENT_PROJECT_NAME: &str = "ALE AI Specialists";
+const AI_AGENT_ROLES: &[(&str, &str, &str)] = &[
+    ("codex", "Codex", "ale_dev_delegate"),
+    ("codex-security", "Codex Security", "ale_dev_security_scan"),
+];
 
 pub async fn serve_stdio(db: Database) -> Result<(), Box<dyn std::error::Error>> {
     serve_stdio_with_ragno(db.clone(), RagnoDispatcher::disabled(db)).await
@@ -21,6 +28,11 @@ pub async fn serve_stdio_with_ragno(
     db: Database,
     ragno: RagnoDispatcher,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::var("ALE_SWARM_AAA_ENABLED").ok().as_deref() == Some("1") {
+        bootstrap_aaa_dispatch_registry(&db)
+            .await
+            .map_err(std::io::Error::other)?;
+    }
     if let Err(error) = crate::ale_dev::AleDev::new(db.clone()).resume().await {
         eprintln!("ALE development task recovery failed: {error}");
     }
@@ -69,7 +81,7 @@ async fn handle_message(db: &Database, ragno: &RagnoDispatcher, request: Value) 
                             "name": SERVER_NAME,
                             "version": SERVER_VERSION
                         },
-                        "instructions": "Development operates under /home/ale/einstein using the existing authenticated MCP connector. Projects and experiments have local audit and rollback snapshots. Local actions do not use ZINGA; distributed node communication continues to use it."
+                        "instructions": "Development operates under /home/ale/einstein using the existing authenticated MCP connector. Projects and experiments have local audit and rollback snapshots. Local actions do not use ZINGA; distributed node communication continues to use it. AAA checks use aaa_swarm_run_readonly_check and return structured executor results to this chat. Codex work uses swarm_run_codex_agent and Codex Security uses swarm_run_codex_security_agent; both return persistent task IDs and their outputs are retrieved with ale_dev_get_task. Security scans do not patch. For multi-agent meetings, summarize the returned results with swarm_submit_proposal; proposals remain pending for human approval, and no approval action is exposed through MCP."
                     }),
                 )
             })
@@ -131,6 +143,21 @@ fn tool_result(result: Result<Value, String>) -> Value {
 fn tool_definitions() -> Vec<Value> {
     vec![
         tool("swarm_list_nodes", "List swarm nodes", "List registered ALE, AAA, RAGNO, ZINGA, and LIA nodes. Registration is a role label and does not attest live reachability.", json!({}), &[]),
+        tool("swarm_node_status", "Read node registration status", "Return the registry role and whether this connector has a live read-only adapter. Registration alone does not mean reachable.", json!({
+            "node_id": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }), &["node_id"]),
+        tool("swarm_list_specialists", "List node specialists", "List specialist records bound to a node. Registered roles do not prove that processes are running.", json!({
+            "node_id": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }), &["node_id"]),
+        tool("swarm_run_readonly_check", "Run node read-only check", "Run one fixed AAA specialist check or the RAGNO backend-project hostname check through a signed permit. No arbitrary commands or simulation fallback.", json!({
+            "node_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "specialist_id": { "type": "string", "enum": ["backend-project", "aaa-hardware", "aaa-boot", "aaa-services", "aaa-network", "aaa-yggdrasil", "aaa-edge-network", "aaa-identity", "aaa-security", "aaa-containers", "aaa-postgresql", "aaa-application", "aaa-python", "aaa-dipendenti-api", "aaa-ftth", "aaa-torciabook", "aaa-backup", "aaa-scheduling", "aaa-observability", "aaa-updates", "aaa-peripherals"] },
+            "operation": { "type": "string", "enum": ["hostname", "hardware", "boot", "services", "network", "yggdrasil", "edge_network", "identity", "security", "containers", "postgresql", "application", "python", "dipendenti_api", "ftth", "torciabook", "backup", "scheduling", "observability", "updates", "peripherals"] },
+            "payload": { "type": "object" }
+        }), &["node_id", "specialist_id", "operation", "payload"]),
+        tool("swarm_get_job_result", "Get node job result", "Read persisted job and dispatch state without retrying or rerunning the job.", json!({
+            "job_id": { "type": "string", "minLength": 1, "maxLength": 64 }
+        }), &["job_id"]),
         tool("swarm_register_node", "Register a node", "Register one node with a fixed swarm role.", json!({
             "role": { "type": "string", "enum": ["ALE", "AAA", "RAGNO", "ZINGA", "LIA"] }
         }), &["role"]),
@@ -140,6 +167,14 @@ fn tool_definitions() -> Vec<Value> {
         }), &["name"]),
         tool("swarm_list_agents", "List project agents", "List agents registered to an existing project.", json!({
             "project_id": { "type": "string", "minLength": 1 }
+        }), &["project_id"]),
+        tool("swarm_list_ai_agents", "List ALE AI agents", "List the Codex and Codex Security agents. They run in isolated ALE containers, not on AAA.", json!({}), &[]),
+        tool("swarm_run_codex_agent", "Run Codex agent", "Delegate a task to Codex in the isolated ALE development container. Returns a persistent task ID; no host shell or production deployment.", json!({
+            "project_id": { "type": "string", "minLength": 1, "maxLength": 1024 },
+            "prompt": { "type": "string", "minLength": 1, "maxLength": 8192 }
+        }), &["project_id", "prompt"]),
+        tool("swarm_run_codex_security_agent", "Run Codex Security agent", "Run a read-only Codex Security scan in the isolated ALE container. Findings are returned as a task; no automatic patch or approval.", json!({
+            "project_id": { "type": "string", "minLength": 1, "maxLength": 1024 }
         }), &["project_id"]),
         tool("swarm_register_agent", "Register an agent", "Register a coordination record for an existing project. Roles are labels only and never executed.", json!({
             "project_id": { "type": "string", "minLength": 1 },
@@ -207,11 +242,10 @@ fn tool_definitions() -> Vec<Value> {
         tool("swarm_ack_message", "Acknowledge a message", "Acknowledge a message that is currently queued.", json!({
             "message_id": { "type": "string", "minLength": 1 }
         }), &["message_id"]),
-        tool("aaa_swarm_dispatch_readonly_check", "Dispatch real AAA read-only check", "Authenticate ALE at ZINGA, request a signed AAA LabPermit and transmit it to the fixed AAA executor over Yggdrasil SSH. No local execution or arbitrary shell.", json!({
-            "job_id": {"type":"string","minLength":1,"maxLength":64},
-            "specialist": {"type":"string","enum":["aaa-hardware","aaa-services","aaa-postgresql","aaa-python","aaa-yggdrasil","aaa-backup","aaa-security","aaa-application"]},
-            "payload": {"type":"object"}
-        }), &["job_id","specialist","payload"]),
+        tool("aaa_swarm_list_specialists", "List AAA specialists", "List the twenty read-only specialists available on the registered AAA node.", json!({}), &[]),
+        tool("aaa_swarm_run_readonly_check", "Run an AAA specialist check", "Create and assign one job, obtain a signed ZINGA permit with credential rotation, and run exactly the specialist's fixed read-only check on AAA. Return the bounded structured executor result to this chat. No arbitrary commands or production mutations.", json!({
+            "specialist": {"type":"string","enum":["aaa-hardware","aaa-boot","aaa-services","aaa-network","aaa-yggdrasil","aaa-edge-network","aaa-identity","aaa-security","aaa-containers","aaa-postgresql","aaa-application","aaa-python","aaa-dipendenti-api","aaa-ftth","aaa-torciabook","aaa-backup","aaa-scheduling","aaa-observability","aaa-updates","aaa-peripherals"]}
+        }), &["specialist"]),
         tool("swarm_dispatch_ragno_lab", "Execute signed lab job", "Execute an assigned backend-project laboratory job on RAGNO using a signed ZINGA permit. No production deployment or automatic retry.", json!({
             "job_id": {"type": "string", "maxLength": 64},
             "description": {"type": "string", "maxLength": 4096}
@@ -296,6 +330,317 @@ fn tool(name: &str, title: &str, description: &str, properties: Value, required:
     })
 }
 
+pub async fn bootstrap_aaa_dispatch_registry(db: &Database) -> Result<(), String> {
+    use crate::aaa_lab_dispatch::{AAA_NODE_ID, AAA_PROJECT_ID, AAA_PROJECT_NAME, AAA_SPECIALISTS};
+
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut tx = db.pool().begin().await.map_err(database_error)?;
+    let mut changed = false;
+    changed |=
+        sqlx::query("INSERT OR IGNORE INTO projects (id, name, created_at) VALUES (?, ?, ?)")
+            .bind(AAA_PROJECT_ID)
+            .bind(AAA_PROJECT_NAME)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?
+            .rows_affected()
+            > 0;
+    let project: Option<(String,)> = sqlx::query_as("SELECT name FROM projects WHERE id=?")
+        .bind(AAA_PROJECT_ID)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+    if project.as_ref().map(|(name,)| name.as_str()) != Some(AAA_PROJECT_NAME) {
+        return Err("AAA dispatch project ID is already in use.".to_string());
+    }
+
+    changed |=
+        sqlx::query("INSERT OR IGNORE INTO nodes (id, role, created_at) VALUES (?, 'AAA', ?)")
+            .bind(AAA_NODE_ID)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?
+            .rows_affected()
+            > 0;
+    let node_role: Option<(String,)> = sqlx::query_as("SELECT role FROM nodes WHERE id=?")
+        .bind(AAA_NODE_ID)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+    if node_role.as_ref().map(|(role,)| role.as_str()) != Some("AAA") {
+        return Err("AAA dispatch node ID is already in use.".to_string());
+    }
+
+    for (specialist, _) in AAA_SPECIALISTS {
+        let agent_id = format!("agent-{specialist}");
+        changed |= sqlx::query(
+            "INSERT OR IGNORE INTO agents (id, project_id, role, created_at) VALUES (?, ?, ?, ?)",
+        )
+        .bind(&agent_id)
+        .bind(AAA_PROJECT_ID)
+        .bind(specialist)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?
+        .rows_affected()
+            > 0;
+        let agent: Option<(String, String)> =
+            sqlx::query_as("SELECT project_id, role FROM agents WHERE id=?")
+                .bind(&agent_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(database_error)?;
+        if agent
+            .as_ref()
+            .map(|(project_id, role)| (project_id.as_str(), role.as_str()))
+            != Some((AAA_PROJECT_ID, specialist))
+        {
+            return Err("AAA specialist agent ID is already in use.".to_string());
+        }
+
+        changed |= sqlx::query(
+            "INSERT OR IGNORE INTO agent_node_bindings (agent_id, node_id, created_at) VALUES (?, ?, ?)",
+        )
+        .bind(&agent_id)
+        .bind(AAA_NODE_ID)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?
+        .rows_affected()
+            > 0;
+        let binding: Option<(String,)> =
+            sqlx::query_as("SELECT node_id FROM agent_node_bindings WHERE agent_id=?")
+                .bind(&agent_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(database_error)?;
+        if binding.as_ref().map(|(node_id,)| node_id.as_str()) != Some(AAA_NODE_ID) {
+            return Err("AAA specialist binding conflicts with another node.".to_string());
+        }
+    }
+
+    let ai_project_now = chrono::Utc::now().to_rfc3339();
+    changed |=
+        sqlx::query("INSERT OR IGNORE INTO projects (id, name, created_at) VALUES (?, ?, ?)")
+            .bind(AI_AGENT_PROJECT_ID)
+            .bind(AI_AGENT_PROJECT_NAME)
+            .bind(&ai_project_now)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?
+            .rows_affected()
+            > 0;
+    let ai_project: Option<(String,)> = sqlx::query_as("SELECT name FROM projects WHERE id=?")
+        .bind(AI_AGENT_PROJECT_ID)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+    if ai_project.as_ref().map(|(name,)| name.as_str()) != Some(AI_AGENT_PROJECT_NAME) {
+        return Err("ALE AI agent project ID is already in use.".to_string());
+    }
+
+    let mut ale_node: Option<(String,)> =
+        sqlx::query_as("SELECT id FROM nodes WHERE role='ALE' ORDER BY created_at, id LIMIT 1")
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(database_error)?;
+    if ale_node.is_none() {
+        let node_id = "node-ale";
+        changed |=
+            sqlx::query("INSERT OR IGNORE INTO nodes (id, role, created_at) VALUES (?, 'ALE', ?)")
+                .bind(node_id)
+                .bind(&ai_project_now)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?
+                .rows_affected()
+                > 0;
+        let role: Option<(String,)> = sqlx::query_as("SELECT role FROM nodes WHERE id=?")
+            .bind(node_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(database_error)?;
+        if role.as_ref().map(|(role,)| role.as_str()) != Some("ALE") {
+            return Err("ALE AI agent node ID is already in use.".to_string());
+        }
+        ale_node = Some((node_id.to_string(),));
+    }
+    let (ale_node_id,) = ale_node.ok_or_else(|| "ALE node is unavailable.".to_string())?;
+
+    for (role, _, _) in AI_AGENT_ROLES {
+        let agent_id = format!("agent-{role}");
+        changed |= sqlx::query(
+            "INSERT OR IGNORE INTO agents (id, project_id, role, created_at) VALUES (?, ?, ?, ?)",
+        )
+        .bind(&agent_id)
+        .bind(AI_AGENT_PROJECT_ID)
+        .bind(role)
+        .bind(&ai_project_now)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?
+        .rows_affected()
+            > 0;
+        let agent: Option<(String, String)> =
+            sqlx::query_as("SELECT project_id, role FROM agents WHERE id=?")
+                .bind(&agent_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(database_error)?;
+        if agent
+            .as_ref()
+            .map(|(project_id, role)| (project_id.as_str(), role.as_str()))
+            != Some((AI_AGENT_PROJECT_ID, *role))
+        {
+            return Err("ALE AI agent ID is already in use.".to_string());
+        }
+
+        changed |= sqlx::query(
+            "INSERT OR IGNORE INTO agent_node_bindings (agent_id, node_id, created_at) VALUES (?, ?, ?)",
+        )
+        .bind(&agent_id)
+        .bind(&ale_node_id)
+        .bind(&ai_project_now)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?
+        .rows_affected()
+            > 0;
+        let binding: Option<(String,)> =
+            sqlx::query_as("SELECT node_id FROM agent_node_bindings WHERE agent_id=?")
+                .bind(&agent_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(database_error)?;
+        if binding.as_ref().map(|(node_id,)| node_id.as_str()) != Some(ale_node_id.as_str()) {
+            return Err("ALE AI agent binding conflicts with another node.".to_string());
+        }
+    }
+    tx.commit().await.map_err(database_error)?;
+
+    if changed {
+        crate::Audit::new(db.clone())
+            .log_event(
+                "ALE".into(),
+                None,
+                "AAA_DISPATCH_AGENTS_BOOTSTRAPPED".into(),
+                None,
+                Some(format!(
+                    "{} AAA specialists; {} ALE AI agents",
+                    AAA_SPECIALISTS.len(),
+                    AI_AGENT_ROLES.len()
+                )),
+            )
+            .await
+            .map_err(database_error)?;
+    }
+    Ok(())
+}
+
+fn configured_lab_db_path() -> Result<Option<PathBuf>, String> {
+    let Some(value) = std::env::var_os("SWARM_LAB_DB_PATH") else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(value);
+    if !path.is_absolute() || !path.is_file() {
+        return Err("Configured RAGNO Lab database must be an existing absolute file.".into());
+    }
+    Ok(Some(path))
+}
+
+async fn open_lab_db() -> Result<Option<Database>, String> {
+    let Some(path) = configured_lab_db_path()? else {
+        return Ok(None);
+    };
+    Database::new(&path).await.map(Some).map_err(database_error)
+}
+
+async fn has_project(db: &Database, id: &str) -> Result<bool, String> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id=?)")
+        .bind(id)
+        .fetch_one(db.pool())
+        .await
+        .map_err(database_error)
+}
+
+async fn has_agent(db: &Database, id: &str) -> Result<bool, String> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agents WHERE id=?)")
+        .bind(id)
+        .fetch_one(db.pool())
+        .await
+        .map_err(database_error)
+}
+
+async fn has_job(db: &Database, id: &str) -> Result<bool, String> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=?)")
+        .bind(id)
+        .fetch_one(db.pool())
+        .await
+        .map_err(database_error)
+}
+
+async fn db_for_project(db: &Database, id: &str) -> Result<Database, String> {
+    if has_project(db, id).await? {
+        return Ok(db.clone());
+    }
+    if let Some(lab_db) = open_lab_db().await? {
+        if has_project(&lab_db, id).await? {
+            return Ok(lab_db);
+        }
+    }
+    Err("Project does not exist in an MCP-connected database.".into())
+}
+
+async fn db_for_agent(db: &Database, id: &str) -> Result<Database, String> {
+    if has_agent(db, id).await? {
+        return Ok(db.clone());
+    }
+    if let Some(lab_db) = open_lab_db().await? {
+        if has_agent(&lab_db, id).await? {
+            return Ok(lab_db);
+        }
+    }
+    Err("Agent does not exist in an MCP-connected database.".into())
+}
+
+async fn db_for_job(db: &Database, id: &str) -> Result<Database, String> {
+    if has_job(db, id).await? {
+        return Ok(db.clone());
+    }
+    if let Some(lab_db) = open_lab_db().await? {
+        if has_job(&lab_db, id).await? {
+            return Ok(lab_db);
+        }
+    }
+    Err("Job does not exist in an MCP-connected database.".into())
+}
+
+async fn db_for_node(db: &Database, id: &str) -> Result<(Database, String), String> {
+    let main_role: Option<String> = sqlx::query_scalar("SELECT role FROM nodes WHERE id=?")
+        .bind(id)
+        .fetch_optional(db.pool())
+        .await
+        .map_err(database_error)?;
+    if let Some(role) = main_role {
+        return Ok((db.clone(), role));
+    }
+    if let Some(lab_db) = open_lab_db().await? {
+        let lab_role: Option<String> = sqlx::query_scalar("SELECT role FROM nodes WHERE id=?")
+            .bind(id)
+            .fetch_optional(lab_db.pool())
+            .await
+            .map_err(database_error)?;
+        if let Some(role) = lab_role {
+            return Ok((lab_db, role));
+        }
+    }
+    Err("Node does not exist in an MCP-connected database.".into())
+}
+
 async fn call_tool(
     db: &Database,
     ragno: &RagnoDispatcher,
@@ -361,11 +706,219 @@ async fn call_tool(
                 .map(|p| json!(p))
                 .map_err(proposal_error)
         }
-        "swarm_list_nodes" => registry
-            .list_nodes()
+        "swarm_list_nodes" => {
+            let mut nodes = registry.list_nodes().await.map_err(database_error)?;
+            if let Some(lab_db) = open_lab_db().await? {
+                for node in Registry::new(lab_db)
+                    .list_nodes()
+                    .await
+                    .map_err(database_error)?
+                {
+                    if let Some(existing) = nodes.iter().find(|existing| existing.id == node.id) {
+                        if existing.role != node.role {
+                            return Err(
+                                "Node ID has conflicting roles across MCP databases.".into()
+                            );
+                        }
+                    } else {
+                        nodes.push(node);
+                    }
+                }
+            }
+            Ok(json!(nodes))
+        }
+        "swarm_node_status" => {
+            only_keys(args, &["node_id"])?;
+            let node_id = required_string(args, "node_id")?;
+            let (node_db, _node_role) = db_for_node(db, node_id).await?;
+            let node: Option<(String, String, String)> =
+                sqlx::query_as("SELECT id, role, created_at FROM nodes WHERE id=?")
+                    .bind(node_id)
+                    .fetch_optional(node_db.pool())
+                    .await
+                    .map_err(database_error)?;
+            let Some((id, role, created_at)) = node else {
+                return Err("Node disappeared from its registry database.".into());
+            };
+            Ok(json!({
+                "node_id": id,
+                "role": role,
+                "registered_at": created_at,
+                "registry": "registered",
+                "live_status": "not_checked",
+                "note": "Registry status is not a live health check."
+            }))
+        }
+        "swarm_list_specialists" => {
+            only_keys(args, &["node_id"])?;
+            let node_id = required_string(args, "node_id")?;
+            let (node_db, role) = db_for_node(db, node_id).await?;
+            let specialists = match role.as_str() {
+                "AAA" => crate::aaa_lab_dispatch::AAA_SPECIALISTS
+                    .iter()
+                    .map(|(specialist_id, operation)| {
+                        json!({"specialist_id":specialist_id,"operation":operation,"mode":"read_only"})
+                    })
+                    .collect::<Vec<_>>(),
+                "RAGNO" => {
+                    let agents: Vec<(String, String)> = sqlx::query_as(
+                        "SELECT a.id, a.role FROM agents a JOIN agent_node_bindings b ON b.agent_id=a.id WHERE b.node_id=? ORDER BY a.role",
+                    )
+                    .bind(node_id)
+                    .fetch_all(node_db.pool())
+                    .await
+                    .map_err(database_error)?;
+                    agents
+                        .into_iter()
+                        .map(|(agent_id, role)| {
+                            json!({"specialist_id":role,"agent_id":agent_id,"mode":"registered","live_status":"not_checked"})
+                        })
+                        .collect()
+                }
+                "ALE" => AI_AGENT_ROLES
+                    .iter()
+                    .map(|(specialist_id, name, tool)| {
+                        json!({"specialist_id":specialist_id,"name":name,"tool":tool,"mode":"isolated"})
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            Ok(json!({"node_id":node_id,"role":role,"specialists":specialists}))
+        }
+        "swarm_run_readonly_check" => {
+            only_keys(args, &["node_id", "specialist_id", "operation", "payload"])?;
+            let node_id = required_string(args, "node_id")?;
+            let specialist = required_string(args, "specialist_id")?;
+            let operation = required_string(args, "operation")?;
+            let payload = args
+                .get("payload")
+                .cloned()
+                .ok_or_else(|| "Read-only payload is required.".to_string())?;
+            let (node_db, role) = db_for_node(db, node_id).await?;
+            match role.as_str() {
+                "AAA" => {
+                    if crate::aaa_lab_dispatch::valid_specialist(specialist) != Some(operation)
+                        || payload != json!({"check": operation})
+                    {
+                        return Err(
+                            "AAA specialist, operation, and fixed payload do not match.".into()
+                        );
+                    }
+                    let agent_id = format!("agent-{specialist}");
+                    let job = Dispatcher::new(node_db.clone())
+                        .create_job(agent_id.clone())
+                        .await
+                        .map_err(database_error)?;
+                    Dispatcher::new(node_db.clone())
+                        .assign_job(&job.id, &agent_id)
+                        .await
+                        .map_err(database_error)?;
+                    let payload_bytes = serde_json::to_vec(&payload)
+                        .map_err(|_| "Could not serialize fixed AAA payload.".to_string())?;
+                    let dispatch = crate::aaa_lab_dispatch::dispatch(
+                        &node_db,
+                        &job.id,
+                        specialist,
+                        &payload_bytes,
+                    )
+                    .await
+                    .map_err(|error| error.to_string())?;
+                    Ok(
+                        json!({"node_id":node_id,"job_id":job.id,"specialist_id":specialist,"operation":operation,"dispatch":dispatch}),
+                    )
+                }
+                "RAGNO" => {
+                    let description = match (specialist, operation, &payload) {
+                        ("backend-project", "hostname", value)
+                            if value == &json!({"check":"hostname"}) =>
+                        {
+                            "Read-only hostname check"
+                        }
+                        _ => {
+                            return Err(
+                                "RAGNO permits only the fixed backend-project hostname check."
+                                    .into(),
+                            );
+                        }
+                    };
+                    let scope = crate::lab_dispatch::configured_scope()
+                        .map_err(|error| error.to_string())?;
+                    if scope.node_id != node_id {
+                        return Err(
+                            "Configured RAGNO scope does not match the requested node.".into()
+                        );
+                    }
+                    let agent: Option<(String, String)> =
+                        sqlx::query_as("SELECT project_id, role FROM agents WHERE id=?")
+                            .bind(&scope.agent_id)
+                            .fetch_optional(node_db.pool())
+                            .await
+                            .map_err(database_error)?;
+                    if agent
+                        .as_ref()
+                        .map(|(project_id, role)| (project_id.as_str(), role.as_str()))
+                        != Some((scope.project_id.as_str(), "backend-project"))
+                    {
+                        return Err(
+                            "Configured RAGNO agent is not the backend-project specialist.".into(),
+                        );
+                    }
+                    let bound: bool = sqlx::query_scalar(
+                        "SELECT EXISTS(SELECT 1 FROM agent_node_bindings WHERE agent_id=? AND node_id=?)",
+                    )
+                    .bind(&scope.agent_id)
+                    .bind(node_id)
+                    .fetch_one(node_db.pool())
+                    .await
+                    .map_err(database_error)?;
+                    if !bound {
+                        return Err(
+                            "Configured RAGNO agent is not bound to the requested node.".into()
+                        );
+                    }
+                    let job = Dispatcher::new(node_db.clone())
+                        .create_job(scope.agent_id.clone())
+                        .await
+                        .map_err(database_error)?;
+                    Dispatcher::new(node_db.clone())
+                        .assign_job(&job.id, &scope.agent_id)
+                        .await
+                        .map_err(database_error)?;
+                    let dispatch = crate::lab_dispatch::dispatch(&node_db, &job.id, description)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    Ok(
+                        json!({"node_id":node_id,"job_id":job.id,"specialist_id":specialist,"operation":operation,"dispatch":dispatch}),
+                    )
+                }
+                _ => Err("No read-only execution adapter is available for this node role.".into()),
+            }
+        }
+        "swarm_get_job_result" => {
+            only_keys(args, &["job_id"])?;
+            let job_id = required_string(args, "job_id")?;
+            let job_db = db_for_job(db, job_id).await?;
+            let job = Dispatcher::new(job_db.clone())
+                .get_job(job_id)
+                .await
+                .map_err(database_error)?
+                .ok_or_else(|| "Job not found.".to_string())?;
+            let lab: Option<(String, String, Option<String>)> = sqlx::query_as(
+                "SELECT agent_id, status, finished_at FROM lab_dispatches WHERE job_id=?",
+            )
+            .bind(job_id)
+            .fetch_optional(job_db.pool())
             .await
-            .map(|value| json!(value))
-            .map_err(database_error),
+            .map_err(database_error)?;
+            let ragno: Option<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
+                "SELECT agent_id, status, worker_status, revocation FROM ragno_dispatches WHERE job_id=?",
+            )
+            .bind(job_id)
+            .fetch_optional(job_db.pool())
+            .await
+            .map_err(database_error)?;
+            Ok(json!({"job":job,"lab_dispatch":lab,"ragno_dispatch":ragno}))
+        }
         "swarm_register_node" => {
             let role = match required_string(args, "role")? {
                 "ALE" => NodeRole::Ale,
@@ -381,11 +934,29 @@ async fn call_tool(
                 .map(|value| json!(value))
                 .map_err(database_error)
         }
-        "swarm_list_projects" => registry
-            .list_projects()
-            .await
-            .map(|value| json!(value))
-            .map_err(database_error),
+        "swarm_list_projects" => {
+            let mut projects = registry.list_projects().await.map_err(database_error)?;
+            if let Some(lab_db) = open_lab_db().await? {
+                for project in Registry::new(lab_db)
+                    .list_projects()
+                    .await
+                    .map_err(database_error)?
+                {
+                    if let Some(existing) =
+                        projects.iter().find(|existing| existing.id == project.id)
+                    {
+                        if existing.name != project.name {
+                            return Err(
+                                "Project ID has conflicting names across MCP databases.".into()
+                            );
+                        }
+                    } else {
+                        projects.push(project);
+                    }
+                }
+            }
+            Ok(json!(projects))
+        }
         "swarm_create_project" => {
             let name = required_string(args, "name")?.trim();
             if name.is_empty() || name.len() > MAX_PROJECT_NAME_LENGTH {
@@ -399,16 +970,49 @@ async fn call_tool(
         }
         "swarm_list_agents" => {
             let project_id = required_string(args, "project_id")?;
-            registry
+            Registry::new(db_for_project(db, project_id).await?)
                 .list_agents(project_id)
                 .await
                 .map(|value| json!(value))
                 .map_err(database_error)
         }
+        "swarm_list_ai_agents" => {
+            only_keys(args, &[])?;
+            let agents = registry
+                .list_agents(AI_AGENT_PROJECT_ID)
+                .await
+                .map_err(database_error)?;
+            Ok(json!({
+                "project_id": AI_AGENT_PROJECT_ID,
+                "agents": agents.into_iter().map(|agent| {
+                    let backend = AI_AGENT_ROLES
+                        .iter()
+                        .find(|(role, _, _)| *role == agent.role)
+                        .map(|(_, name, tool)| json!({"name":name,"tool":tool,"mode":"isolated"}));
+                    json!({"id":agent.id,"role":agent.role,"node_id":agent.node_id,"backend":backend})
+                }).collect::<Vec<_>>()
+            }))
+        }
+        "swarm_run_codex_agent" => {
+            only_keys(args, &["project_id", "prompt"])?;
+            crate::ale_dev::AleDev::new(db.clone())
+                .delegate(
+                    required_string(args, "project_id")?,
+                    "codex",
+                    required_string(args, "prompt")?,
+                )
+                .await
+        }
+        "swarm_run_codex_security_agent" => {
+            only_keys(args, &["project_id"])?;
+            crate::ale_dev::AleDev::new(db.clone())
+                .security_scan(required_string(args, "project_id")?)
+                .await
+        }
         "swarm_register_agent" => {
             let project_id = required_string(args, "project_id")?;
             let role = validate_agent_role(required_string(args, "role")?)?;
-            registry
+            Registry::new(db_for_project(db, project_id).await?)
                 .register_agent(project_id, role)
                 .await
                 .map(|value| json!(value))
@@ -416,40 +1020,52 @@ async fn call_tool(
         }
         "swarm_list_jobs" => {
             let agent_id = required_string(args, "agent_id")?;
-            dispatcher
+            Dispatcher::new(db_for_agent(db, agent_id).await?)
                 .list_jobs_for_agent(agent_id)
                 .await
                 .map(|value| json!(value))
                 .map_err(database_error)
         }
-        "swarm_create_job" => dispatcher
-            .create_job(required_string(args, "agent_id")?.to_string())
-            .await
-            .map(|value| json!(value))
-            .map_err(database_error),
-        "swarm_assign_job" => dispatcher
-            .assign_job(
-                required_string(args, "job_id")?,
-                required_string(args, "agent_id")?,
-            )
-            .await
-            .map(|_| json!({ "status": "assigned" }))
-            .map_err(database_error),
-        "swarm_start_job" => dispatcher
-            .start_job(required_string(args, "job_id")?)
-            .await
-            .map(|_| json!({ "status": "running" }))
-            .map_err(database_error),
-        "swarm_complete_job" => dispatcher
-            .complete_job(required_string(args, "job_id")?)
-            .await
-            .map(|_| json!({ "status": "done" }))
-            .map_err(database_error),
-        "swarm_fail_job" => dispatcher
-            .fail_job(required_string(args, "job_id")?)
-            .await
-            .map(|_| json!({ "status": "failed" }))
-            .map_err(database_error),
+        "swarm_create_job" => {
+            let agent_id = required_string(args, "agent_id")?;
+            Dispatcher::new(db_for_agent(db, agent_id).await?)
+                .create_job(agent_id.to_string())
+                .await
+                .map(|value| json!(value))
+                .map_err(database_error)
+        }
+        "swarm_assign_job" => {
+            let job_id = required_string(args, "job_id")?;
+            Dispatcher::new(db_for_job(db, job_id).await?)
+                .assign_job(job_id, required_string(args, "agent_id")?)
+                .await
+                .map(|_| json!({ "status": "assigned" }))
+                .map_err(database_error)
+        }
+        "swarm_start_job" => {
+            let job_id = required_string(args, "job_id")?;
+            Dispatcher::new(db_for_job(db, job_id).await?)
+                .start_job(job_id)
+                .await
+                .map(|_| json!({ "status": "running" }))
+                .map_err(database_error)
+        }
+        "swarm_complete_job" => {
+            let job_id = required_string(args, "job_id")?;
+            Dispatcher::new(db_for_job(db, job_id).await?)
+                .complete_job(job_id)
+                .await
+                .map(|_| json!({ "status": "done" }))
+                .map_err(database_error)
+        }
+        "swarm_fail_job" => {
+            let job_id = required_string(args, "job_id")?;
+            Dispatcher::new(db_for_job(db, job_id).await?)
+                .fail_job(job_id)
+                .await
+                .map(|_| json!({ "status": "failed" }))
+                .map_err(database_error)
+        }
         "swarm_send_message" => {
             let from_node_id = required_string(args, "from_node_id")?;
             let to_node_id = required_string(args, "to_node_id")?;
@@ -490,15 +1106,41 @@ async fn call_tool(
             .await
             .map(|_| json!({ "status": "acked" }))
             .map_err(database_error),
-        "aaa_swarm_dispatch_readonly_check" => {
-            only_keys(args, &["job_id", "specialist", "payload"])?;
-            let id = required_string(args, "job_id")?.to_string();
+        "aaa_swarm_list_specialists" => {
+            only_keys(args, &[])?;
+            let specialists: Vec<Value> = crate::aaa_lab_dispatch::AAA_SPECIALISTS
+                .iter()
+                .map(|(id, operation)| {
+                    json!({"id": id, "operation": operation, "node": "AAA", "mode": "read_only"})
+                })
+                .collect();
+            Ok(json!({"node":"AAA","specialists":specialists}))
+        }
+        "aaa_swarm_run_readonly_check" => {
+            only_keys(args, &["specialist"])?;
             let specialist = required_string(args, "specialist")?.to_string();
-            let payload = serde_json::to_vec(args.get("payload").ok_or("Payload is required.")?)
-                .map_err(|_| "Invalid payload.")?;
-            crate::aaa_lab_dispatch::dispatch(db, &id, &specialist, &payload)
+            let operation = crate::aaa_lab_dispatch::valid_specialist(&specialist)
+                .ok_or_else(|| "Unknown AAA specialist.".to_string())?;
+            let agent_id = format!("agent-{specialist}");
+            let job = dispatcher
+                .create_job(agent_id.clone())
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(database_error)?;
+            dispatcher
+                .assign_job(&job.id, &agent_id)
+                .await
+                .map_err(database_error)?;
+            let payload = serde_json::to_vec(&json!({"check": operation}))
+                .map_err(|_| "Invalid fixed AAA payload.")?;
+            let result = crate::aaa_lab_dispatch::dispatch(db, &job.id, &specialist, &payload)
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(json!({
+                "job_id": job.id,
+                "specialist": specialist,
+                "operation": operation,
+                "dispatch": result,
+            }))
         }
         "swarm_dispatch_ragno_lab" => {
             if args
@@ -508,8 +1150,9 @@ async fn call_tool(
                 return Err("Invalid arguments.".into());
             }
 
+            let lab_db = open_lab_db().await?.unwrap_or_else(|| db.clone());
             crate::lab_dispatch::dispatch(
-                db,
+                &lab_db,
                 required_string(args, "job_id")?,
                 required_string(args, "description")?,
             )
@@ -724,7 +1367,7 @@ fn proposal_error(error: crate::proposal::ProposalError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{handle_message, tool_result};
+    use super::{bootstrap_aaa_dispatch_registry, handle_message, tool_result};
     use crate::{Database, Dispatcher, NodeRole, RagnoConfig, RagnoDispatcher, Registry};
     use serde_json::{json, Value};
     use std::{future::Future, net::Ipv6Addr, pin::Pin, sync::Arc};
@@ -740,6 +1383,68 @@ mod tests {
         ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>, ()>> + Send + 'a>> {
             Box::pin(async move { Ok(self.response.clone()) })
         }
+    }
+
+    #[tokio::test]
+    async fn aaa_dispatch_registry_bootstraps_twenty_agents_idempotently() {
+        let db = Database::in_memory().await.unwrap();
+        db.init_schema().await.unwrap();
+
+        bootstrap_aaa_dispatch_registry(&db).await.unwrap();
+        bootstrap_aaa_dispatch_registry(&db).await.unwrap();
+
+        let agents: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM agents WHERE project_id='project-aaa-specialists'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        let bindings: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM agent_node_bindings WHERE node_id='node-aaa'")
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        let ai_agents: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM agents WHERE project_id='project-ai-specialists'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        let ai_bindings: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM agent_node_bindings WHERE agent_id IN ('agent-codex','agent-codex-security')",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(agents, 20);
+        assert_eq!(bindings, 20);
+        assert_eq!(ai_agents, 2);
+        assert_eq!(ai_bindings, 2);
+
+        let response = handle_message(
+            &db,
+            &RagnoDispatcher::disabled(db.clone()),
+            json!({
+                "jsonrpc":"2.0",
+                "id":7,
+                "method":"tools/call",
+                "params":{"name":"swarm_list_ai_agents","arguments":{}}
+            }),
+        )
+        .await
+        .unwrap();
+        let listed = &response["result"]["structuredContent"]["agents"];
+        assert_eq!(listed.as_array().unwrap().len(), 2);
+        assert!(listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|agent| agent["id"] == "agent-codex"));
+        assert!(listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|agent| agent["id"] == "agent-codex-security"));
     }
 
     #[test]
@@ -797,8 +1502,27 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 37);
-        assert!(names.contains(&"aaa_swarm_dispatch_readonly_check"));
+        assert_eq!(names.len(), 45);
+        assert!(names.contains(&"swarm_node_status"));
+        assert!(names.contains(&"swarm_list_specialists"));
+        assert!(names.contains(&"swarm_run_readonly_check"));
+        assert!(names.contains(&"swarm_get_job_result"));
+        assert!(names.contains(&"aaa_swarm_list_specialists"));
+        assert!(names.contains(&"aaa_swarm_run_readonly_check"));
+        assert!(!names.contains(&"aaa_swarm_dispatch_readonly_check"));
+        let run_tool = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "aaa_swarm_run_readonly_check")
+            .unwrap();
+        assert_eq!(
+            run_tool["inputSchema"]["properties"]["specialist"]["enum"]
+                .as_array()
+                .unwrap()
+                .len(),
+            20
+        );
         assert!(names.contains(&"swarm_dispatch_ragno_lab"));
         assert!(names.contains(&"swarm_dispatch_ragno_simulation"));
         assert!(names.contains(&"ale_dev_write_file"));
@@ -808,6 +1532,9 @@ mod tests {
         assert!(names.contains(&"ale_dev_snapshot_project"));
         assert!(names.contains(&"ale_dev_rollback_project"));
         assert!(names.contains(&"ale_dev_auth_status"));
+        assert!(names.contains(&"swarm_list_ai_agents"));
+        assert!(names.contains(&"swarm_run_codex_agent"));
+        assert!(names.contains(&"swarm_run_codex_security_agent"));
         assert!(!names.contains(&"swarm_bind_agent_to_node"));
         assert!(!names.contains(&"shell"));
         assert!(!names.contains(&"execute_command"));

@@ -1,0 +1,18 @@
+{
+  "servers": {
+    "ale-swarm": {
+      "type": "stdio",
+      "command": "${workspaceFolder}/target/release/swarm",
+      "args": [
+        "mcp",
+        "--db",
+        "${userHome}/.local/state/ale-swarm/aaa-swarm.sqlite"
+      ],
+      "env": {
+        "ALE_SWARM_AAA_ENABLED": "1",
+        "SWARM_LAB_DB_PATH": "${userHome}/.local/state/ale-swarm/swarm-lab.db",
+        "SWARM_LAB_SCOPE": "${userHome}/.config/ale-swarm/lab-v1/scope.json"
+      }
+    }
+  }
+}
