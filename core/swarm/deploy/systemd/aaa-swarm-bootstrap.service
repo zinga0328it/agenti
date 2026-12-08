@@ -1,0 +1,23 @@
+[Unit]
+Description=Bootstrap AAA specialist agents
+After=local-fs.target
+RequiresMountsFor=/var/lib/aaa-swarm
+
+[Service]
+Type=oneshot
+User=aaa-swarm-executor
+Group=aaa-swarm-executor
+StateDirectory=aaa-swarm
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/aaa-swarm
+Environment=HOME=/var/lib/aaa-swarm-executor
+ExecStart=/usr/local/libexec/aaa-swarm-mcp/swarm bootstrap-aaa --db /var/lib/aaa-swarm/swarm.sqlite
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

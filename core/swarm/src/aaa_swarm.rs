@@ -17,6 +17,26 @@ struct Specialist {
     checks: &'static [&'static str],
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct AaaAgentSpec {
+    pub agent_role: String,
+    pub specialist: String,
+    pub operation: String,
+    pub directory: String,
+}
+
+pub fn aaa_agent_specs() -> Vec<AaaAgentSpec> {
+    SPECIALISTS
+        .iter()
+        .map(|specialist| AaaAgentSpec {
+            agent_role: specialist.id.to_string(),
+            specialist: specialist.id.to_string(),
+            operation: specialist.checks[0].to_string(),
+            directory: format!("/var/lib/aaa-swarm/agents/{}", specialist.id),
+        })
+        .collect()
+}
+
 const SPECIALISTS: &[Specialist] = &[
     Specialist {
         id: "aaa-hardware",
@@ -24,9 +44,44 @@ const SPECIALISTS: &[Specialist] = &[
         checks: &["hardware"],
     },
     Specialist {
+        id: "aaa-boot",
+        competence: "Boot target and startup configuration",
+        checks: &["boot"],
+    },
+    Specialist {
         id: "aaa-services",
-        competence: "systemd services and dependency graph",
+        competence: "systemd service status and orchestration",
         checks: &["services"],
+    },
+    Specialist {
+        id: "aaa-network",
+        competence: "Network interfaces and addressing",
+        checks: &["network"],
+    },
+    Specialist {
+        id: "aaa-yggdrasil",
+        competence: "Yggdrasil and ZeroTier mesh status",
+        checks: &["yggdrasil"],
+    },
+    Specialist {
+        id: "aaa-edge-network",
+        competence: "Firewall, VPN, and Tor service status",
+        checks: &["edge_network"],
+    },
+    Specialist {
+        id: "aaa-identity",
+        competence: "SSH and system identity service status",
+        checks: &["identity"],
+    },
+    Specialist {
+        id: "aaa-security",
+        competence: "AppArmor and Fail2Ban status",
+        checks: &["security"],
+    },
+    Specialist {
+        id: "aaa-containers",
+        competence: "Docker and containerd status",
+        checks: &["containers"],
     },
     Specialist {
         id: "aaa-postgresql",
@@ -34,29 +89,54 @@ const SPECIALISTS: &[Specialist] = &[
         checks: &["postgresql"],
     },
     Specialist {
+        id: "aaa-application",
+        competence: "Apache web service status",
+        checks: &["application"],
+    },
+    Specialist {
         id: "aaa-python",
-        competence: "Python source imports and package inventory",
+        competence: "Python runtime version",
         checks: &["python"],
     },
     Specialist {
-        id: "aaa-yggdrasil",
-        competence: "Yggdrasil interface and peer reachability status",
-        checks: &["yggdrasil"],
+        id: "aaa-dipendenti-api",
+        competence: "Dipendenti API and Flask test service status",
+        checks: &["dipendenti_api"],
+    },
+    Specialist {
+        id: "aaa-ftth",
+        competence: "FTTH service and bot status",
+        checks: &["ftth"],
+    },
+    Specialist {
+        id: "aaa-torciabook",
+        competence: "Torciabook application service status",
+        checks: &["torciabook"],
     },
     Specialist {
         id: "aaa-backup",
-        competence: "Backup presence and restore-test evidence",
+        competence: "Backup directory inventory",
         checks: &["backup"],
     },
     Specialist {
-        id: "aaa-security",
-        competence: "Sanitized security posture and read-only findings",
-        checks: &["security"],
+        id: "aaa-scheduling",
+        competence: "Systemd timer inventory",
+        checks: &["scheduling"],
     },
     Specialist {
-        id: "aaa-application",
-        competence: "Business application dependency mapping",
-        checks: &["application"],
+        id: "aaa-observability",
+        competence: "Logging and resource monitoring service status",
+        checks: &["observability"],
+    },
+    Specialist {
+        id: "aaa-updates",
+        competence: "Snap and unattended-upgrade service status",
+        checks: &["updates"],
+    },
+    Specialist {
+        id: "aaa-peripherals",
+        competence: "Printing, Bluetooth, and modem service status",
+        checks: &["peripherals"],
     },
 ];
 
@@ -75,6 +155,12 @@ pub struct AaaPermit {
     pub expires_at: i64,
     pub nonce: String,
     pub signature: String,
+}
+
+pub fn canonical_json_payload(payload: &[u8]) -> Result<Vec<u8>, String> {
+    let value: Value =
+        serde_json::from_slice(payload).map_err(|_| "Payload must be valid JSON.".to_string())?;
+    serde_json::to_vec(&value).map_err(|_| "Payload cannot be canonicalized.".to_string())
 }
 
 pub fn aaa_permit_message(permit: &AaaPermit) -> Vec<u8> {
@@ -139,6 +225,7 @@ impl AaaPermitVerifier {
     }
 
     fn validate(&self, permit: &AaaPermit, payload: &[u8], now: i64) -> Result<(), String> {
+        let payload = canonical_json_payload(payload)?;
         if permit.sender != "node:ale"
             || permit.recipient != "aaa"
             || permit.issued_at < 0
@@ -147,7 +234,7 @@ impl AaaPermitVerifier {
             || permit.issued_at.checked_add(AAA_PERMIT_LIFETIME) != Some(permit.expires_at)
             || permit.nonce.len() != 64
             || !permit.nonce.bytes().all(|byte| byte.is_ascii_hexdigit())
-            || permit.payload_sha256 != hex::encode(Sha256::digest(payload))
+            || permit.payload_sha256 != hex::encode(Sha256::digest(&payload))
             || !SPECIALISTS.iter().any(|specialist| {
                 specialist.id == permit.specialist
                     && specialist.checks.contains(&permit.operation.as_str())
@@ -211,29 +298,8 @@ impl AaaPermitVerifier {
 }
 
 pub async fn execute_readonly_check(check: &str) -> Result<Value, String> {
-    let (program, args): (&str, &[&str]) = match check {
-        "hardware" => ("lscpu", &["--json"]),
-        "services" => (
-            "systemctl",
-            &[
-                "--no-pager",
-                "--plain",
-                "list-units",
-                "--type=service",
-                "--state=running",
-            ],
-        ),
-        "postgresql" => ("pg_lsclusters", &["--no-header"]),
-        "python" => ("python3", &["--version"]),
-        "yggdrasil" => ("systemctl", &["is-active", "yggdrasil"]),
-        "backup" => ("ls", &["-la", "/var/backups"]),
-        "security" => ("systemctl", &["is-active", "fail2ban", "falco"]),
-        "application" => (
-            "python3",
-            &["-c", "import flask, psutil; print(flask.__version__)"],
-        ),
-        _ => return Err("Unknown or mutative AAA check".into()),
-    };
+    let (program, args) =
+        readonly_command(check).ok_or_else(|| "Unknown or mutative AAA check".to_string())?;
 
     let output = tokio::time::timeout(
         Duration::from_secs(10),
@@ -259,6 +325,58 @@ pub async fn execute_readonly_check(check: &str) -> Result<Value, String> {
     }))
 }
 
+fn readonly_command(check: &str) -> Option<(&'static str, &'static [&'static str])> {
+    Some(match check {
+        "hardware" => ("lscpu", &["--json"]),
+        "boot" => ("systemctl", &["get-default"]),
+        "services" => (
+            "systemctl",
+            &[
+                "--no-pager",
+                "--plain",
+                "list-units",
+                "--type=service",
+                "--state=running",
+            ],
+        ),
+        "network" => ("ip", &["-brief", "address"]),
+        "yggdrasil" => ("systemctl", &["is-active", "yggdrasil", "zerotier-one"]),
+        "edge_network" => (
+            "systemctl",
+            &["is-active", "nftables", "ufw", "openvpn", "tor"],
+        ),
+        "identity" => ("systemctl", &["is-active", "ssh", "sssd"]),
+        "security" => ("systemctl", &["is-active", "apparmor", "fail2ban"]),
+        "containers" => ("systemctl", &["is-active", "docker", "containerd"]),
+        "postgresql" => ("pg_lsclusters", &["--no-header"]),
+        "application" => ("systemctl", &["is-active", "apache2"]),
+        "python" => ("python3", &["--version"]),
+        "dipendenti_api" => ("systemctl", &["is-active", "dipendenti-api", "test2-flask"]),
+        "ftth" => ("systemctl", &["is-active", "ftth", "ftth-bot", "ftth_bot"]),
+        "torciabook" => (
+            "systemctl",
+            &[
+                "is-active",
+                "torciabook-bot",
+                "torciabook-magazzino",
+                "torciabook-ordina",
+            ],
+        ),
+        "backup" => ("ls", &["-la", "/var/backups"]),
+        "scheduling" => ("systemctl", &["list-timers", "--all", "--no-pager"]),
+        "observability" => (
+            "systemctl",
+            &["is-active", "rsyslog", "sysstat", "systemd-oomd"],
+        ),
+        "updates" => ("systemctl", &["is-active", "snapd", "unattended-upgrades"]),
+        "peripherals" => (
+            "systemctl",
+            &["is-active", "cups", "bluetooth", "ModemManager"],
+        ),
+        _ => return None,
+    })
+}
+
 pub fn list_specialists() -> Value {
     let items: Vec<Value> = SPECIALISTS
         .iter()
@@ -276,7 +394,10 @@ pub fn list_specialists() -> Value {
 
 pub fn plan_readonly_inventory(checks: &[String]) -> Result<Value, String> {
     if checks.is_empty() || checks.len() > SPECIALISTS.len() {
-        return Err("Select between one and eight inventory checks.".into());
+        return Err(format!(
+            "Select between one and {} inventory checks.",
+            SPECIALISTS.len()
+        ));
     }
     let mut tasks = Vec::with_capacity(checks.len());
     for (index, check) in checks.iter().enumerate() {
@@ -309,27 +430,45 @@ mod tests {
     #[test]
     fn specialist_catalog_covers_requested_competencies() {
         let catalog = list_specialists();
+        let specialists = catalog["specialists"].as_array().unwrap();
+        assert_eq!(specialists.len(), 20);
         for id in [
-            "aaa-postgresql",
-            "aaa-python",
-            "aaa-yggdrasil",
-            "aaa-security",
-            "aaa-backup",
             "aaa-hardware",
+            "aaa-boot",
             "aaa-services",
+            "aaa-network",
+            "aaa-yggdrasil",
+            "aaa-edge-network",
+            "aaa-identity",
+            "aaa-security",
+            "aaa-containers",
+            "aaa-postgresql",
             "aaa-application",
+            "aaa-python",
+            "aaa-dipendenti-api",
+            "aaa-ftth",
+            "aaa-torciabook",
+            "aaa-backup",
+            "aaa-scheduling",
+            "aaa-observability",
+            "aaa-updates",
+            "aaa-peripherals",
         ] {
-            assert!(catalog["specialists"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|specialist| specialist["id"] == id));
+            assert!(specialists.iter().any(|specialist| specialist["id"] == id));
         }
-        assert!(catalog["specialists"]
-            .as_array()
-            .unwrap()
+        assert!(specialists
             .iter()
             .all(|specialist| specialist["privilege"] == "read_only"));
+    }
+
+    #[test]
+    fn every_specialist_check_maps_to_a_fixed_read_only_command() {
+        let mut specialist_ids = HashSet::new();
+        for specialist in SPECIALISTS {
+            assert!(specialist_ids.insert(specialist.id));
+            assert_eq!(specialist.checks.len(), 1);
+            assert!(readonly_command(specialist.checks[0]).is_some());
+        }
     }
 
     #[test]
@@ -339,6 +478,17 @@ mod tests {
         assert_eq!(plan["plan"][0]["mutates_production"], false);
         assert!(plan_readonly_inventory(&["shell".into()]).is_err());
         assert!(plan_readonly_inventory(&[]).is_err());
+    }
+
+    #[test]
+    fn readonly_plan_accepts_all_twenty_specialists() {
+        let checks: Vec<String> = SPECIALISTS
+            .iter()
+            .map(|specialist| specialist.checks[0].to_string())
+            .collect();
+        let plan = plan_readonly_inventory(&checks).unwrap();
+        assert_eq!(plan["plan"].as_array().unwrap().len(), 20);
+        assert_eq!(plan["execution"], "not_started");
     }
 
     fn signed_permit(now: i64, nonce: &str, recipient: &str) -> (AaaPermit, VerifyingKey) {
@@ -358,6 +508,17 @@ mod tests {
         };
         permit.signature = hex::encode(key.sign(&aaa_permit_message(&permit)).to_bytes());
         (permit, key.verifying_key())
+    }
+
+    #[test]
+    fn canonical_payload_is_same_across_property_order_and_whitespace() {
+        let compact = br#"{"check":"python","extra":1}"#;
+        let reordered = br#"{ "extra" : 1, "check" : "python" }"#;
+        assert_eq!(
+            canonical_json_payload(compact).unwrap(),
+            canonical_json_payload(reordered).unwrap()
+        );
+        assert!(canonical_json_payload(b"{not-json}").is_err());
     }
 
     #[tokio::test]

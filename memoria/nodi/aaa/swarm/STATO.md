@@ -121,3 +121,36 @@ ha restituito `zinga` e `id -un` ha restituito `zinga`. Questo probe conferma
 solo l'accesso amministrativo a ZINGA. Non attesta il protocollo applicativo,
 né challenge, autenticazione, autorizzazione, rotazione, revoca o permessi
 laboratorio di uno sciame.
+
+## Collaudo specialisti read-only (8 dicembre 2026)
+
+- Eseguito dal connector ChatGPT un check firmato per ciascuno dei 20
+  specialisti: hardware, boot, services, network, yggdrasil, edge-network,
+  identity, security, containers, postgresql, application, python,
+  dipendenti-api, ftth, torciabook, backup, scheduling, observability, updates
+  e peripherals. Tutti hanno restituito `runner_completed`, `exit_code=0` e
+  `mutates_production=false`.
+- Le due richieste inizialmente rifiutate durante un batch simultaneo sono
+  riuscite singolarmente; nessun controllo ha modificato servizi o dati.
+- Challenge/permit/replay/revoca restano coperti dai test ZINGA locali. Il
+  connector ChatGPT elenca ALE e AAA ma non RAGNO, pur essendo RAGNO visibile
+  nel server MCP ALE installato multi-DB.
+
+## Verifiche operative aggiornate (8 dicembre 2026)
+
+- I 20 specialisti AAA sono stati invocati individualmente tramite il connector
+  ChatGPT e ZINGA; tutti hanno restituito `runner_completed`, `exit_code=0` e
+  `mutates_production=false`. I check hardware, Python e PostgreSQL erano gia'
+  stati verificati separatamente; gli altri 17 sono stati eseguiti senza
+  ripetere quei tre. Due richieste iniziali in parallelo sono state limitate dal
+  rate-limit e hanno superato il singolo retry sequenziale.
+- I tool MCP registrano i risultati con job ID; i controlli servizi, rete,
+  backup, timer, aggiornamenti e periferiche hanno restituito metadati read-only.
+  Nessun servizio e' stato riavviato o modificato.
+- Codex ALE e' autenticato e il test isolato read-only ha restituito
+  `CODEX_READY`. Codex Security e' autenticato ma il task non e' partito:
+  Bubblewrap non puo' creare user namespace nel container corrente. Nessuna
+  policy kernel/AppArmor e' stata indebolita per aggirare il blocco.
+- Il dispatcher MCP ALE aggiornato usa il DB ALE primario e `swarm-lab.db`
+  secondario; il connector ChatGPT in questa sessione continua pero' a mostrare
+  solo ALE e AAA, non RAGNO.

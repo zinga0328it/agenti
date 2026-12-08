@@ -86,13 +86,16 @@ fn stdio_server_supports_mcp_and_swarm_job_lifecycle() {
 
     let listed = request(&mut stdin, &mut stdout, 2, "tools/list", json!({}));
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 39);
+    assert_eq!(tools.len(), 40);
     assert!(tools
         .iter()
         .any(|tool| tool["name"] == "aaa_swarm_list_specialists"));
     assert!(tools
         .iter()
         .any(|tool| tool["name"] == "aaa_swarm_plan_inventory"));
+    assert!(tools
+        .iter()
+        .any(|tool| tool["name"] == "aaa_swarm_register_agents"));
     assert!(tools
         .iter()
         .any(|tool| tool["name"] == "aaa_swarm_execute_readonly_check"));

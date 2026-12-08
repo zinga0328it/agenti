@@ -4,6 +4,9 @@ use swarm::{
     Audit, Broker, Database, Dispatcher, IdentityProvider, LockManager, NodeRole, RagnoConfig,
     RagnoDispatcher, Registry,
 };
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+
+const AAA_MCP_SOCKET: &str = "/run/aaa-swarm-mcp.sock";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -23,6 +26,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return swarm::mcp::serve_stdio_with_ragno(db, ragno).await;
     }
 
+    if args.first().is_some_and(|arg| arg == "bootstrap-aaa") {
+        let db_path = match args.as_slice() {
+            [_, flag, path] if flag == "--db" => PathBuf::from(path),
+            _ => return Err("usage: swarm bootstrap-aaa --db PATH".into()),
+        };
+        let db = Database::new(&db_path).await?;
+        db.init_schema().await?;
+        let result = swarm::mcp::bootstrap_aaa(&db, Path::new("/var/lib/aaa-swarm/agents"))
+            .await
+            .map_err(std::io::Error::other)?;
+        println!("{}", serde_json::to_string(&result)?);
+        return Ok(());
+    }
+
+    if args.first().is_some_and(|arg| arg == "mcp-proxy") {
+        if args.len() != 1 {
+            return Err("usage: swarm mcp-proxy".into());
+        }
+        return mcp_proxy().await;
+    }
+
     if args.first().is_some_and(|arg| arg == "bind-agent") {
         let (db_path, agent_id, node_id) =
             parse_binding_args(&args[1..]).map_err(|error| error.to_string())?;
@@ -37,8 +61,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if !args.is_empty() {
         return Err(
-            "usage: swarm [mcp [--db PATH] | bind-agent --agent-id ID --node-id ID [--db PATH]]"
-                .into(),
+            "usage: swarm [mcp [--db PATH] | bootstrap-aaa --db PATH | mcp-proxy | bind-agent --agent-id ID --node-id ID [--db PATH]]".into(),
         );
     }
 
@@ -209,6 +232,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+async fn mcp_proxy() -> Result<(), Box<dyn std::error::Error>> {
+    let stream = tokio::net::UnixStream::connect(AAA_MCP_SOCKET).await?;
+    relay_mcp_stream(tokio::io::stdin(), tokio::io::stdout(), stream).await?;
+    Ok(())
+}
+
+async fn relay_mcp_stream<R, W, S>(
+    mut input: R,
+    mut output: W,
+    stream: S,
+) -> Result<(), std::io::Error>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (mut socket_reader, mut socket_writer) = tokio::io::split(stream);
+    let input = async {
+        tokio::io::copy(&mut input, &mut socket_writer).await?;
+        socket_writer.shutdown().await
+    };
+    let output = async {
+        tokio::io::copy(&mut socket_reader, &mut output).await?;
+        output.flush().await
+    };
+    tokio::try_join!(input, output)?;
+    Ok(())
+}
+
 fn parse_binding_args(args: &[String]) -> Result<(PathBuf, String, String), &'static str> {
     let mut db_path = std::env::var_os("SWARM_DB_PATH")
         .map(PathBuf::from)
@@ -245,6 +297,30 @@ fn parse_binding_args(args: &[String]) -> Result<(PathBuf, String, String), &'st
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncReadExt;
+
+    #[tokio::test]
+    async fn mcp_proxy_forwards_stdio_in_both_directions() {
+        let (client, mut host) = tokio::io::duplex(1024);
+        let (mut server, proxy_stream) = tokio::net::UnixStream::pair().unwrap();
+        let (input, output) = tokio::io::split(client);
+        let proxy = tokio::spawn(relay_mcp_stream(input, output, proxy_stream));
+
+        let request = b"{\"jsonrpc\":\"2.0\",\"method\":\"ping\"}\n";
+        host.write_all(request).await.unwrap();
+        host.shutdown().await.unwrap();
+        let mut received_request = vec![0; request.len()];
+        server.read_exact(&mut received_request).await.unwrap();
+        assert_eq!(received_request, request);
+
+        let response = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n";
+        server.write_all(response).await.unwrap();
+        drop(server);
+        let mut received_response = Vec::new();
+        host.read_to_end(&mut received_response).await.unwrap();
+        assert_eq!(received_response, response);
+        proxy.await.unwrap().unwrap();
+    }
 
     #[tokio::test]
     async fn test_agent_requires_existing_project() -> Result<(), Box<dyn std::error::Error>> {

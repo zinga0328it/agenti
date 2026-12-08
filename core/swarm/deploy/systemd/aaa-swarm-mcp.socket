@@ -1,0 +1,15 @@
+[Unit]
+Description=AAA Swarm MCP Unix socket
+Requires=aaa-swarm-bootstrap.service
+After=aaa-swarm-bootstrap.service
+
+[Socket]
+ListenStream=/run/aaa-swarm-mcp.sock
+Accept=yes
+SocketUser=aaa-swarm-executor
+SocketGroup=aaa
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

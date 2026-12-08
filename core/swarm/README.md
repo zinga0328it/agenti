@@ -37,12 +37,38 @@ L'host MCP deve avviare questo comando come server stdio per Lia.
 `swarm_register_node` accetta anche il ruolo `AAA`; il record non certifica
 raggiungibilita' o inventario del nodo.
 
-Il connettore esistente espone 36 tool. Le funzioni swarm mantengono le
+Il connettore esistente espone 41 tool. Le funzioni swarm mantengono le
 operazioni di coordinamento; i tool `ale_dev_*` operano invece su tutti i
 progetti sotto `/home/ale/einstein`. `project_id` e' un percorso relativo
 (per esempio `einstein-gravity-lab` o `einstein-gravity-lab/src`); `.` indica
 la radice. I percorsi assoluti, traversal e symlink sono rifiutati. La
 creazione non ha un limite applicativo al numero di esperimenti.
+
+## MCP AAA persistente
+
+Il target AAA avvia al boot `aaa-swarm-bootstrap.service`, che crea in modo
+idempotente il progetto `project-aaa-specialists`, il nodo `node-aaa`, i 20
+record specialisti, i binding e le directory sotto
+`/var/lib/aaa-swarm/agents`. `aaa-swarm-mcp.socket` resta in ascolto su
+`/run/aaa-swarm-mcp.sock`; non apre porte TCP. Ogni sessione avvia il server
+MCP stdio tramite `aaa-swarm-mcp@.service`. Le directory e i record persistono
+ai riavvii; gli specialisti eseguono i rispettivi controlli read-only quando
+viene assegnato un job, non sono 20 processi residenti separati.
+
+Per installare sul nodo AAA, trasferire il checkout e il binario release, poi
+eseguire l'installer sul nodo come root:
+
+```bash
+cargo build --release
+sudo ./deploy/install-aaa-swarm.sh
+```
+
+L'installer conserva backup di binario e unità precedenti, installa la chiave
+pubblica AAA per l'account executor, abilita bootstrap e socket e verifica che
+entrambi siano attivi. Il client MCP locale usa `deploy/mcp-config.example.json`
+con il comando `swarm mcp-proxy`; lo stesso binario inoltra stdio al socket
+Unix. I 20 controlli restano allowlistati e non accettano shell o comandi
+forniti dall'utente.
 
 `ale_dev_create_project` crea una cartella indipendente con `src`, `tests`,
 `results` e `docs`; i template disponibili sono Cargo, Lean e Python.
@@ -96,8 +122,9 @@ al posto di `device`; il CLI legge il segreto da stdin, direttamente nel
 terminale, mai in un prompt MCP o argomento shell. Le due directory sono
 separate e private (permessi 0700; `auth.json` deve essere leggibile solo dal proprietario) e
 montate read-only nei task. L'auth viene copiata in tmpfs effimero; lo stato
-si controlla con `ale_dev_auth_status`. Al 2026-12-07 entrambi i profili
-risultano `authenticated=false` finche' l'operatore non completa il login.
+si controlla con `ale_dev_auth_status`. Al 2026-12-08 entrambi i profili
+risultano `authenticated=true`; verificare comunque lo stato prima di avviare
+un task.
 Copilot continua a usare solo tool di lettura/modifica file. Codex esegue il
 lavoro senza conferme usando il bypass solo dentro il container esterno, che
 non ha accesso ai file host fuori dal
@@ -132,17 +159,19 @@ entrambi i profili auth risultano ancora false.
 Non sono esposti shell generica, comandi host arbitrari, accesso fuori da
 Einstein, credenziali, operazioni di sistema, endpoint HTTP o deploy.
 
-Il solo tool con effetto remoto e `swarm_dispatch_ragno_simulation`, che
-accetta `job_id` e `description`. Il dispatcher ricava l'agente dal job e
-accetta soltanto ruoli nel catalogo statico del worker RAGNO; la destinazione
-deve essere il nodo RAGNO specificato da `node_id` nella configurazione locale
-e coincidere con l'associazione persistente dell'agente. Agenti non associati
-o associati a un nodo diverso vengono rifiutati. Riserva atomicamente il job
-assegnato e l'ID in SQLite prima del trasporto: duplicati e risultati incerti
-non vengono ritentati. Un esito positivo richiede ID corrispondente,
-`status=simulated` e `revocation=revoked`; ID/status/revoca e audit vengono
-persistiti. Il job incerto resta `running` e la riserva impedisce un nuovo
-invio.
+I tool con effetto remoto sono `swarm_dispatch_ragno_simulation` e
+`aaa_swarm_run_readonly_check`. Il dispatcher RAGNO ricava l'agente dal job e
+accetta soltanto ruoli nel catalogo statico del worker; la destinazione deve
+coincidere con il binding persistente. Esegue esclusivamente una simulazione e
+un esito positivo richiede ID corrispondente, `status=simulated` e
+`revocation=revoked`.
+
+Il dispatcher AAA seleziona uno dei 20 agenti stabili associati a `node-aaa`,
+crea il job e ottiene da ZINGA un permit firmato con nonce e scadenza breve.
+Trasmette al forced executor solo l'operazione read-only fissa dello
+specialista, e restituisce alla chat il JSON strutturato. Scope sconosciuti,
+payload arbitrari e mutazioni di produzione sono rifiutati. I due dispatcher
+non usano shell generica e non ritentano risultati incerti.
 
 Il dispatch e disabilitato per default.
 SWARM_RAGNO_CONFIG indica un JSON locale con enabled,

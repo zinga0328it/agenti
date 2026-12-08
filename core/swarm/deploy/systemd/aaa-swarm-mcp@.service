@@ -1,0 +1,30 @@
+[Unit]
+Description=AAA Swarm MCP session
+Requires=aaa-swarm-bootstrap.service
+After=aaa-swarm-bootstrap.service
+
+[Service]
+Type=exec
+User=aaa-swarm-executor
+Group=aaa-swarm-executor
+StateDirectory=aaa-swarm
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/aaa-swarm
+Environment=HOME=/var/lib/aaa-swarm-executor
+Environment=ALE_SWARM_NODE_ROLE=AAA
+Environment=AAA_SWARM_PERMIT_DB=/var/lib/aaa-swarm/permit-nonces.sqlite
+ExecStart=/usr/local/libexec/aaa-swarm-mcp/swarm mcp --db /var/lib/aaa-swarm/swarm.sqlite
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes

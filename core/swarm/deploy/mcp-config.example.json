@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "aaa-swarm": {
+      "type": "stdio",
+      "command": "/usr/local/libexec/aaa-swarm-mcp/swarm",
+      "args": ["mcp-proxy"]
+    }
+  }
+}

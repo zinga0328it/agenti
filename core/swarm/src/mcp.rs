@@ -8,6 +8,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 const SERVER_NAME: &str = "ale-swarm-lia";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 const MCP_VERSION: &str = "2025-06-18";
+const AAA_BOOTSTRAP_PROJECT_ID: &str = "project-aaa-specialists";
+const AAA_BOOTSTRAP_PROJECT_NAME: &str = "AAA Specialists";
+const AAA_BOOTSTRAP_NODE_ID: &str = "node-aaa";
 const MAX_PROJECT_NAME_LENGTH: usize = 128;
 const MAX_AGENT_ROLE_LENGTH: usize = 64;
 const MAX_MESSAGE_LENGTH: usize = 16 * 1024;
@@ -43,6 +46,20 @@ pub async fn serve_stdio_with_ragno(
     Ok(())
 }
 
+fn server_identity(node_role: Option<&str>) -> (&'static str, &'static str) {
+    if node_role == Some("AAA") {
+        (
+            "aaa-swarm",
+            "AAA exposes twenty fixed read-only specialists. Commands and production mutations are not accepted.",
+        )
+    } else {
+        (
+            SERVER_NAME,
+            "Development operates under /home/ale/einstein using the existing authenticated MCP connector. Projects and experiments have local audit and rollback snapshots. Local actions do not use ZINGA; distributed node communication continues to use it.",
+        )
+    }
+}
+
 async fn handle_message(db: &Database, ragno: &RagnoDispatcher, request: Value) -> Option<Value> {
     let id = request.get("id").cloned();
     let method = request.get("method").and_then(Value::as_str);
@@ -59,6 +76,8 @@ async fn handle_message(db: &Database, ragno: &RagnoDispatcher, request: Value) 
                 .and_then(Value::as_str)
                 .filter(|version| matches!(*version, "2024-11-05" | "2025-03-26" | "2025-06-18"))
                 .unwrap_or(MCP_VERSION);
+            let role = std::env::var("ALE_SWARM_NODE_ROLE").ok();
+            let (server_name, instructions) = server_identity(role.as_deref());
             id.map(|id| {
                 json_rpc_result(
                     id,
@@ -66,10 +85,10 @@ async fn handle_message(db: &Database, ragno: &RagnoDispatcher, request: Value) 
                         "protocolVersion": requested_version,
                         "capabilities": { "tools": {} },
                         "serverInfo": {
-                            "name": SERVER_NAME,
+                            "name": server_name,
                             "version": SERVER_VERSION
                         },
-                        "instructions": "Development operates under /home/ale/einstein using the existing authenticated MCP connector. Projects and experiments have local audit and rollback snapshots. Local actions do not use ZINGA; distributed node communication continues to use it."
+                        "instructions": instructions
                     }),
                 )
             })
@@ -131,11 +150,15 @@ fn tool_result(result: Result<Value, String>) -> Value {
 fn tool_definitions() -> Vec<Value> {
     vec![
         tool("aaa_swarm_list_specialists", "List AAA specialists", "List the AAA competence catalog and each specialist's read-only boundary. This does not connect to AAA or start a task.", json!({}), &[]),
+        tool("aaa_swarm_register_agents", "Register AAA specialist agents", "Register twenty AAA specialist records, create their data directories, and bind them to an existing AAA node. No processes or commands are started.", json!({
+            "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "node_id": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }), &["project_id", "node_id"]),
         tool("aaa_swarm_plan_inventory", "Plan AAA read-only inventory", "Create an audited, non-executing inventory plan for selected AAA competencies. No command, PostgreSQL query, or service change is performed.", json!({
-            "checks": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string", "enum": ["hardware", "services", "postgresql", "python", "yggdrasil", "backup", "security", "application"] } }
+            "checks": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string", "enum": ["hardware", "boot", "services", "network", "yggdrasil", "edge_network", "identity", "security", "containers", "postgresql", "application", "python", "dipendenti_api", "ftth", "torciabook", "backup", "scheduling", "observability", "updates", "peripherals"] } }
         }), &["checks"]),
         tool("aaa_swarm_execute_readonly_check", "Execute bounded AAA read-only check", "Verify a signed ZINGA AAA permit and execute one fixed read-only check on a process explicitly marked as AAA. Arbitrary commands and production mutations are rejected.", json!({
-            "check": { "type": "string", "enum": ["hardware", "services", "postgresql", "python", "yggdrasil", "backup", "security", "application"] },
+            "check": { "type": "string", "enum": ["hardware", "boot", "services", "network", "yggdrasil", "edge_network", "identity", "security", "containers", "postgresql", "application", "python", "dipendenti_api", "ftth", "torciabook", "backup", "scheduling", "observability", "updates", "peripherals"] },
             "permit": { "type": "object" },
             "payload": { "type": "object" }
         }), &["check", "permit", "payload"]),
@@ -300,6 +323,118 @@ fn tool(name: &str, title: &str, description: &str, properties: Value, required:
     })
 }
 
+async fn register_aaa_specialists(
+    db: &Database,
+    project_id: &str,
+    node_id: &str,
+    agent_root: &std::path::Path,
+) -> Result<Value, String> {
+    let project_exists: Option<(String,)> = sqlx::query_as("SELECT id FROM projects WHERE id=?")
+        .bind(project_id)
+        .fetch_optional(db.pool())
+        .await
+        .map_err(database_error)?;
+    if project_exists.is_none() {
+        return Err("Project does not exist.".to_string());
+    }
+    let node: Option<(String,)> = sqlx::query_as("SELECT id FROM nodes WHERE id=? AND role='AAA'")
+        .bind(node_id)
+        .fetch_optional(db.pool())
+        .await
+        .map_err(database_error)?;
+    if node.is_none() {
+        return Err("AAA node does not exist.".to_string());
+    }
+
+    let specs = crate::aaa_swarm::aaa_agent_specs();
+    let mut tx = db.pool().begin().await.map_err(database_error)?;
+    let mut registered = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let agent_id = format!("agent-{}", spec.specialist);
+        let directory = agent_root.join(&spec.specialist);
+        std::fs::create_dir_all(&directory)
+            .map_err(|_| "AAA specialist directory could not be created.".to_string())?;
+        let now = chrono::Utc::now().to_rfc3339();
+        sqlx::query(
+            "INSERT OR IGNORE INTO agents (id, project_id, role, created_at) VALUES (?, ?, ?, ?)",
+        )
+        .bind(&agent_id)
+        .bind(project_id)
+        .bind(&spec.specialist)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        sqlx::query("INSERT OR IGNORE INTO agent_node_bindings (agent_id, node_id, created_at) VALUES (?, ?, ?)")
+            .bind(&agent_id)
+            .bind(node_id)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+        registered.push(json!({
+            "agent_id": agent_id,
+            "specialist": spec.specialist,
+            "operation": spec.operation,
+            "directory": directory,
+        }));
+    }
+    tx.commit().await.map_err(database_error)?;
+    crate::Audit::new(db.clone())
+        .log_event(
+            "ALE".into(),
+            None,
+            "AAA_SPECIALIST_AGENTS_REGISTERED".into(),
+            None,
+            Some(serde_json::to_string(&registered).unwrap_or_else(|_| "[]".to_string())),
+        )
+        .await
+        .map_err(database_error)?;
+    Ok(json!({"node":"AAA","registered":registered}))
+}
+
+pub async fn bootstrap_aaa(db: &Database, agent_root: &std::path::Path) -> Result<Value, String> {
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query("INSERT OR IGNORE INTO projects (id, name, created_at) VALUES (?, ?, ?)")
+        .bind(AAA_BOOTSTRAP_PROJECT_ID)
+        .bind(AAA_BOOTSTRAP_PROJECT_NAME)
+        .bind(&now)
+        .execute(db.pool())
+        .await
+        .map_err(database_error)?;
+    let project_name: String = sqlx::query_scalar("SELECT name FROM projects WHERE id=?")
+        .bind(AAA_BOOTSTRAP_PROJECT_ID)
+        .fetch_one(db.pool())
+        .await
+        .map_err(database_error)?;
+    if project_name != AAA_BOOTSTRAP_PROJECT_NAME {
+        return Err("AAA bootstrap project ID is already in use.".to_string());
+    }
+
+    sqlx::query("INSERT OR IGNORE INTO nodes (id, role, created_at) VALUES (?, 'AAA', ?)")
+        .bind(AAA_BOOTSTRAP_NODE_ID)
+        .bind(&now)
+        .execute(db.pool())
+        .await
+        .map_err(database_error)?;
+    let node_role: String = sqlx::query_scalar("SELECT role FROM nodes WHERE id=?")
+        .bind(AAA_BOOTSTRAP_NODE_ID)
+        .fetch_one(db.pool())
+        .await
+        .map_err(database_error)?;
+    if node_role != "AAA" {
+        return Err("AAA bootstrap node ID is already in use.".to_string());
+    }
+
+    register_aaa_specialists(
+        db,
+        AAA_BOOTSTRAP_PROJECT_ID,
+        AAA_BOOTSTRAP_NODE_ID,
+        agent_root,
+    )
+    .await
+}
+
 async fn call_tool(
     db: &Database,
     ragno: &RagnoDispatcher,
@@ -337,17 +472,19 @@ async fn call_tool(
             let permit: crate::aaa_swarm::AaaPermit =
                 serde_json::from_value(args.get("permit").cloned().unwrap_or(Value::Null))
                     .map_err(|_| "AAA permit is malformed.".to_string())?;
-            let payload = args
-                .get("payload")
-                .cloned()
-                .unwrap_or(Value::Null)
-                .to_string()
-                .into_bytes();
+            let payload = crate::aaa_swarm::canonical_json_payload(
+                args.get("payload")
+                    .cloned()
+                    .unwrap_or(Value::Null)
+                    .to_string()
+                    .as_bytes(),
+            )
+            .map_err(|message| message.to_string())?;
             let home = std::env::var_os("HOME")
                 .map(std::path::PathBuf::from)
                 .ok_or("HOME is required for the ZINGA public key.".to_string())?;
             let public: [u8; 32] =
-                std::fs::read(home.join(".config/ale-swarm/lab-v1/zinga_public.key"))
+                std::fs::read(home.join(".config/ale-swarm/aaa-v1/zinga_public.key"))
                     .map_err(|_| "ZINGA public key is unavailable.".to_string())?
                     .try_into()
                     .map_err(|_| "ZINGA public key is malformed.".to_string())?;
@@ -381,6 +518,13 @@ async fn call_tool(
                 .await
                 .map_err(database_error)?;
             Ok(result)
+        }
+        "aaa_swarm_register_agents" => {
+            only_keys(args, &["project_id", "node_id"])?;
+            let project_id = required_string(args, "project_id")?.to_string();
+            let node_id = required_string(args, "node_id")?.to_string();
+            let agent_root = std::path::Path::new("/var/lib/aaa-swarm/agents");
+            register_aaa_specialists(db, &project_id, &node_id, agent_root).await
         }
         "aaa_swarm_plan_inventory" => {
             only_keys(args, &["checks"])?;
@@ -812,13 +956,21 @@ fn proposal_error(error: crate::proposal::ProposalError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{handle_message, tool_result};
+    use super::{bootstrap_aaa, handle_message, server_identity, tool_result};
     use crate::{Database, Dispatcher, NodeRole, RagnoConfig, RagnoDispatcher, Registry};
     use serde_json::{json, Value};
     use std::{future::Future, net::Ipv6Addr, pin::Pin, sync::Arc};
 
     struct MockRagnoTransport {
         response: Vec<u8>,
+    }
+
+    #[test]
+    fn aaa_mcp_server_announces_its_read_only_role() {
+        let (name, instructions) = server_identity(Some("AAA"));
+        assert_eq!(name, "aaa-swarm");
+        assert!(instructions.contains("read-only"));
+        assert_eq!(server_identity(None).0, "ale-swarm-lia");
     }
 
     impl crate::ragno_dispatch::Transport for MockRagnoTransport {
@@ -885,9 +1037,37 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 39);
+        assert_eq!(names.len(), 40);
+        let tools = listed["result"]["tools"].as_array().unwrap();
+        let inventory_tool = tools
+            .iter()
+            .find(|tool| tool["name"] == "aaa_swarm_plan_inventory")
+            .unwrap();
+        let execute_tool = tools
+            .iter()
+            .find(|tool| tool["name"] == "aaa_swarm_execute_readonly_check")
+            .unwrap();
+        assert_eq!(
+            inventory_tool["inputSchema"]["properties"]["checks"]["maxItems"],
+            20
+        );
+        assert_eq!(
+            inventory_tool["inputSchema"]["properties"]["checks"]["items"]["enum"]
+                .as_array()
+                .unwrap()
+                .len(),
+            20
+        );
+        assert_eq!(
+            execute_tool["inputSchema"]["properties"]["check"]["enum"]
+                .as_array()
+                .unwrap()
+                .len(),
+            20
+        );
         assert!(names.contains(&"aaa_swarm_list_specialists"));
         assert!(names.contains(&"aaa_swarm_plan_inventory"));
+        assert!(names.contains(&"aaa_swarm_register_agents"));
         assert!(names.contains(&"swarm_dispatch_ragno_lab"));
         assert!(names.contains(&"swarm_dispatch_ragno_simulation"));
         assert!(names.contains(&"ale_dev_write_file"));
@@ -942,6 +1122,48 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(invalid_transition["result"]["isError"], true);
+    }
+
+    #[tokio::test]
+    async fn aaa_bootstrap_is_idempotent_and_creates_directories() {
+        let db = Database::in_memory().await.unwrap();
+        db.init_schema().await.unwrap();
+        let agent_root = std::env::temp_dir().join(format!(
+            "ale-aaa-agent-registration-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let first = bootstrap_aaa(&db, &agent_root).await.unwrap();
+        let second = bootstrap_aaa(&db, &agent_root).await.unwrap();
+
+        let first_agents = first["registered"].as_array().unwrap();
+        let second_agents = second["registered"].as_array().unwrap();
+        assert_eq!(first_agents.len(), 20);
+        assert_eq!(first_agents, second_agents);
+        assert!(first_agents
+            .iter()
+            .all(|agent| { std::path::Path::new(agent["directory"].as_str().unwrap()).is_dir() }));
+        let agents: i64 = sqlx::query_scalar("SELECT count(*) FROM agents")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        let bindings: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_node_bindings")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        let projects: i64 = sqlx::query_scalar("SELECT count(*) FROM projects")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        let nodes: i64 = sqlx::query_scalar("SELECT count(*) FROM nodes WHERE role='AAA'")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(agents, 20);
+        assert_eq!(bindings, 20);
+        assert_eq!(projects, 1);
+        assert_eq!(nodes, 1);
+
+        std::fs::remove_dir_all(agent_root).unwrap();
     }
 
     #[tokio::test]
