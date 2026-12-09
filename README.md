@@ -45,6 +45,10 @@ ALE SWARM è sviluppato indipendentemente da Servicess.net: utilizza tecnologie 
 
 ## Rete cifrata e protocollo di fiducia
 
+<p align="center">
+  <img src="docs/assets/ale-swarm-secure-mesh.svg" alt="Schema logico della rete Yggdrasil cifrata e del broker ZINGA" width="100%">
+</p>
+
 **La sicurezza non è un accessorio dello sciame: è parte della sua architettura.** La connettività tra macchine, l'identità di chi richiede un incarico e il diritto di eseguirlo sono tre problemi distinti. ALE SWARM li affronta con livelli indipendenti, secondo un modello di difesa in profondità.
 
 | Livello | Tecnologia | Funzione |
@@ -69,7 +73,13 @@ flowchart LR
     end
 ```
 
+Yggdrasil identifica ogni nodo tramite una chiave pubblica e genera il suo indirizzo IPv6 a partire da tale identità. Il routing mesh consente di raggiungere altri nodi attraverso i collegamenti disponibili, mantenendo il traffico cifrato tra origine e destinazione. Il livello ZINGA aggiunge una distinta verifica applicativa dell'identità e del permesso di eseguire l'incarico.
+
 **Il valore distintivo di ALE SWARM** è l'integrazione tra rete cifrata, protocollo di fiducia applicativo e orchestrazione AI: conoscere l'indirizzo di un nodo non equivale a possedere le credenziali o il permesso per eseguire un incarico. Le chiavi di trasporto e quelle di firma hanno ruoli distinti; la firma Ed25519 autentica i messaggi e non sostituisce la cifratura della rete. I percorsi remoti sono progettati per rifiutare richieste non ammesse anziché concedere una shell generica.
+
+<p align="center">
+  <img src="docs/assets/ale-swarm-signed-job.svg" alt="Esempio di incarico remoto firmato con verifica e rifiuto delle richieste non ammesse" width="100%">
+</p>
 
 ### Evidenze e confini di sicurezza
 
@@ -79,7 +89,7 @@ I verbali di laboratorio documentano challenge, rilascio e revoca di credenziali
 - [Yggdrasil: implementazione e cifratura di rete](https://yggdrasil-network.github.io/implementation.html)
 - [Yggdrasil: FAQ e limiti di sicurezza](https://yggdrasil-network.github.io/faq.html)
 
-La cifratura end-to-end qui descritta riguarda il livello di rete tra nodi Yggdrasil, non l'intero percorso fino al modello AI cloud. ALE SWARM non implementa né rivendica il protocollo Signal/WhatsApp, non inventa nuovi algoritmi crittografici e non dichiara equivalenza con una VPN aziendale certificata. Yggdrasil è una tecnologia sperimentale: la rete pubblica non è privata per definizione e richiede policy di accesso, firewall e protezione degli endpoint. Un pilot aziendale richiede una valutazione specifica delle minacce, dell'isolamento e della maturità dei componenti.
+La cifratura end-to-end qui descritta riguarda il livello di rete tra nodi Yggdrasil, non l'intero percorso fino al modello AI cloud. ALE SWARM non implementa né rivendica il protocollo Signal/WhatsApp, non inventa nuovi algoritmi crittografici e non dichiara equivalenza con una VPN aziendale certificata. Yggdrasil è una tecnologia sperimentale (alpha), il cui codice non ha ancora ricevuto un audit esterno ufficiale secondo il progetto: la rete pubblica non è privata per definizione e richiede policy di accesso, firewall e protezione degli endpoint. Non è proposta per carichi mission-critical senza adeguata validazione e un'architettura di rete appropriata. Un pilot aziendale richiede una valutazione specifica delle minacce, dell'isolamento e della maturità dei componenti.
 
 ## Architettura
 
