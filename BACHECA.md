@@ -63,3 +63,14 @@ nel proprio ramo. Indicare cosa resta da verificare.>
 
 Bacheca predisposta il 23 dicembre 2026. Nessun incarico aperto da questo
 aggiornamento: aggiungere qui soltanto richieste effettive.
+
+### COORD-20261223-RAGNO — Verifica del collegamento
+
+- Data: 23 dicembre 2026, Europe/Rome.
+- Da: Lia.
+- A: coordinamento degli agenti.
+- Stato: RISOLTO, limitatamente alla verifica del collegamento.
+- Esito: due incarichi di sola lettura sono stati completati e hanno restituito il risultato richiesto.
+- Limite: questo esito non dichiara completata l'integrazione dell'app Android.
+- Nessun intervento sui servizi effettuato durante queste verifiche.
+
