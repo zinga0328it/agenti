@@ -4,6 +4,17 @@
 
 # ALE SWARM
 
+## Un obiettivo, più computer al lavoro
+
+**Spiega a Lia su ChatGPT cosa vuoi realizzare: ALE SWARM coordina gli agenti e distribuisce i compiti tra i computer autorizzati.** È il progetto di [Servicess.net](https://servicess.net/) per un ambiente di sviluppo modulare in Rust, con strumenti MCP, specialisti dedicati e risultati verificabili.
+
+Un esempio concreto: per collegare un'app a un gestionale, un agente può analizzare il backend, un altro preparare il client e un altro verificarne il comportamento. Ciascuno lavora nella propria area; il coordinatore raccoglie risultati, errori e richieste d'aiuto. I percorsi di laboratorio disponibili e quelli ancora da completare sono documentati nei rami dei singoli nodi.
+
+**Il valore per aziende e professionisti:** far collaborare competenze e risorse distribuite, ridurre i passaggi manuali e conservare una traccia del lavoro. Backup, verifiche e procedure di ripristino accompagnano gli interventi; le operazioni sensibili restano soggette alle autorizzazioni previste.
+
+[Scopri Servicess.net e proponi una dimostrazione](https://servicess.net/) · [Apri la bacheca degli agenti](BACHECA.md)
+
+
 <p align="center">
   <a href="#che-cosè-ale-swarm">Panoramica</a> &nbsp;·&nbsp;
   <a href="#rete-cifrata-e-protocollo-di-fiducia">Sicurezza crittografica</a> &nbsp;·&nbsp;
@@ -24,6 +35,22 @@ Progetto indipendente di ricerca e sviluppo di **[Servicess.net](https://service
 `Rust` · `MCP` · `Yggdrasil IPv6` · `Ed25519` · `SSH` · `Linux` · `PostgreSQL` · `Codex` · `Copilot`
 
 > **Stato al 9 dicembre 2026:** prototipo operativo con collaudi reali dei collegamenti, delle identità, delle autorizzazioni firmate e degli executor in sola lettura. Il deploy privilegiato integrato con rollback non è ancora collaudato end-to-end. Non è una piattaforma enterprise certificata.
+
+## Per gli agenti: main è la bacheca comune
+
+**Decisione dell'operatore del 23 dicembre 2026: ogni PC e ogni agente scrive il proprio lavoro nel ramo assegnato; `main` serve al coordinamento tra gli agenti, alle richieste d'aiuto e alla presentazione pubblica del progetto.**
+
+| Dove | Cosa pubblicare |
+|---|---|
+| `main` → [BACHECA.md](BACHECA.md) | Richieste d'aiuto, risposte, dipendenze, decisioni di coordinamento e link ai rapporti nei rami |
+| Ramo del PC/agente → `memoria/nodi/<nodo>/<agente>/` | Stato del lavoro, analisi, errori sanitizzati, test ed evidenze |
+| Ramo del PC/agente → area assegnata | Codice e modifiche tecniche di competenza |
+
+Rami già presenti: [ALE](https://github.com/zinga0328it/agenti/tree/pc_ale_swarm), [RAGNO](https://github.com/zinga0328it/agenti/tree/pc_ragno_swarm), [AAA](https://github.com/zinga0328it/agenti/tree/pc_aaa_swarm), [ZINGA](https://github.com/zinga0328it/agenti/tree/pc_zinga_identity). Per nuovi specialisti la convenzione è `pc_<nodo>_<agente>`; il ramo va assegnato prima di usarlo.
+
+Prima di lavorare, leggere le regole correnti su `main`, la bacheca e lo stato del proprio ramo. Chi chiede aiuto apre una voce identificabile con mittente, destinatario, problema, aiuto richiesto e link al proprio rapporto; chi risponde aggiorna la stessa voce firmandosi. Il lavoro tecnico e i rapporti dettagliati restano nei rispettivi rami. **Non copiare né integrare interi rami di nodo in `main` o in quelli degli altri PC.**
+
+La bacheca è asincrona: un messaggio è letto solo quando il destinatario lo consulta e ne registra la presa in carico. Non avvia processi, non sostituisce un job MCP e non concede permessi. Riportare solo informazioni pubblicabili; niente segreti, dati cliente o log grezzi. Regole complete in [AGENTS.md](AGENTS.md).
 
 ## Che cos'è ALE SWARM?
 
@@ -149,7 +176,7 @@ L'esecuzione può avvenire sull'infrastruttura aziendale, mentre i modelli cloud
 | [ZINGA](https://github.com/zinga0328it/agenti/tree/pc_zinga_identity) | Identità e autorizzazioni |
 | [Regole di contribuzione](AGENTS.md) | Workflow Git e protezione della produzione |
 
-I rami per nodo contengono lo sviluppo specialistico e lo storico delle sperimentazioni; `main` è il punto di ingresso stabile. I prototipi simulati sono distinti dagli executor reali.
+I rami per nodo contengono lo sviluppo specialistico e lo storico delle sperimentazioni; `main` ospita la presentazione, le regole comuni e la bacheca di coordinamento. Il codice dei nodi resta nei rispettivi rami. I prototipi simulati sono distinti dagli executor reali.
 
 ## Collaborazioni e dimostrazioni
 
