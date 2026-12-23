@@ -96,6 +96,34 @@ class DispatchPolicyTests(unittest.TestCase):
         self.assertIn("READ-ONLY", prompt)
         self.assertIn("Non modificare file", prompt)
 
+    def test_read_only_prompt_uses_requested_task_and_valid_analysis_schema(self):
+        import tempfile
+
+        task = "analizza la gestione degli armadi"
+        prompt = self.dispatcher.build_prompt("read_only", task, [], None)
+        self.assertIn(task, prompt)
+        self.assertNotIn("diagnosi del problema GPS delle fotografie", prompt)
+        self.assertIn("esattamente le sei chiavi", prompt)
+        example = prompt.split("Esempio di struttura: ", 1)[1]
+        analysis, _ = json.JSONDecoder().raw_decode(example)
+        with tempfile.TemporaryDirectory() as temporary:
+            snapshot = Path(temporary)
+            source = snapshot / "rust/src/lib.rs"
+            source.parent.mkdir(parents=True)
+            source.write_text("pub fn cabinet() {}\n")
+            citation = {"path": "rust/src/lib.rs", "line": 1, "quote": "pub fn cabinet()"}
+            analysis["files_inspected"] = [citation["path"]]
+            analysis["evidence"] = [citation]
+            analysis["findings"][0]["evidence"] = [citation]
+            manifest = {citation["path"]: {"line_count": 1}}
+            self.assertEqual(
+                self.dispatcher.validate_analysis(json.dumps(analysis), manifest, snapshot),
+                analysis,
+            )
+            analysis["status"] = "runner_completed"
+            with self.assertRaises(self.dispatcher.InvalidAnalysis):
+                self.dispatcher.validate_analysis(json.dumps(analysis), manifest, snapshot)
+
     def test_runner_bounds_tmpfs_without_truncating_package_extraction(self):
         runner = (SCRIPT.parent / "run-job").read_text()
         self.assertIn("size=512m", runner)
