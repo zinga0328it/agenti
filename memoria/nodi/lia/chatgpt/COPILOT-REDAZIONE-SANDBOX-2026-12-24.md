@@ -88,3 +88,15 @@ replay concorrente e controlli editoriali esistenti. La pubblicazione nel
 test e' stata simulata nel database isolato, non tramite Termux o sul sito.
 Restano da realizzare e collaudare il ponte ALE-SWARM, il provisioning
 protetto e la correzione mirata della sandbox; nessun deploy eseguito.
+
+## Ulteriore collaudo locale
+
+Le scritture editoriali del ruolo MCP ora passano da funzioni che registrano
+il nonce nella stessa transazione; l'accesso diretto alle funzioni editoriali
+e' negato. La chiave di verifica non e' piu' selezionabile tramite ambiente:
+il sorgente richiede un file protetto, il cui provisioning non e' stato fatto.
+
+I test isolati hanno verificato permessi, firme alterate, conferme mancanti,
+rollback e replay concorrente. La verifica della sandbox continua a fallire
+con la restrizione AppArmor attiva. Il ponte ALE-SWARM non e' ancora stato
+implementato; non e' stato eseguito alcun deploy ne' riavvio del servizio.
