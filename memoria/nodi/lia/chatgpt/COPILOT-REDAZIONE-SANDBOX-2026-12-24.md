@@ -29,8 +29,9 @@ con questi vincoli.
 
 La sessione segnalata risultava aperta durante la verifica. Non sono stati
 eseguiti deploy, riavvii o modifiche ai dati di produzione. Il titolare ha
-scelto la conferma tramite ChatGPT; la configurazione del connettore deve
-richiedere la conferma a ogni operazione di scrittura.
+scelto di esaminare la richiesta in ChatGPT e autorizzare la pubblicazione
+da terminale Termux via SSH. Il collegamento tra questa autorizzazione,
+la versione esatta e l'operazione editoriale resta da implementare e testare.
 
 ## Aggiornamento sull'incarico segnalato
 
