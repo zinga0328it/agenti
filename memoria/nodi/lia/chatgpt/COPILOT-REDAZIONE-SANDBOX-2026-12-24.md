@@ -119,3 +119,9 @@ fittizio esclusivamente locale mostra che `glob` fallisce ancora sul
 montaggio `/proc` nel namespace PID annidato. La CLI termina con exit 0
 anche se lo strumento fallisce: questo non costituisce un test superato.
 La correzione della sandbox e il deploy restano aperti.
+
+Un esperimento diagnostico successivo ha confermato che `glob` funziona
+quando si rimuovono temporaneamente le maschere Docker su `/proc` nel solo
+container di test. Questa opzione riduce una protezione e non e' stata
+adottata ne' distribuita: serve prima una protezione equivalente verificata.
+La restrizione AppArmor globale e' rimasta attiva e la sessione e' aperta.
