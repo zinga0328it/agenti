@@ -100,3 +100,22 @@ I test isolati hanno verificato permessi, firme alterate, conferme mancanti,
 rollback e replay concorrente. La verifica della sandbox continua a fallire
 con la restrizione AppArmor attiva. Il ponte ALE-SWARM non e' ancora stato
 implementato; non e' stato eseguito alcun deploy ne' riavvio del servizio.
+
+## Bridge e nuovo collaudo sandbox
+
+Il sorgente locale ora include i cinque strumenti editoriali e un helper a
+operazioni fisse. Bozze e note richiedono una proposta firmata, approvata,
+non scaduta e legata ai dati esatti; la pubblicazione resta subordinata al
+terminale. L'identita' verificata e' il nodo ALE condiviso, non la persona
+in chat. Gli strumenti e l'helper non sono stati installati o attivati.
+
+Test isolati verificano il contratto MCP, le firme, le approvazioni e il
+database temporaneo. Non e' stato ancora eseguito un collaudo completo del
+ponte con identita' di sistema, ZINGA e servizio effettivi.
+
+Per la sandbox, Bubblewrap semplice funziona dentro un container limitato,
+con AppArmor globale attivo. Tuttavia, un test della CLI con provider
+fittizio esclusivamente locale mostra che `glob` fallisce ancora sul
+montaggio `/proc` nel namespace PID annidato. La CLI termina con exit 0
+anche se lo strumento fallisce: questo non costituisce un test superato.
+La correzione della sandbox e il deploy restano aperti.
