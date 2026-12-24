@@ -158,3 +158,14 @@ La sessione esistente e' ancora aperta e il tunnel non e' stato riavviato.
 La coda non e' ancora collegata a Lia. Prima del passaggio restano da
 garantire l'accesso sicuro a tutti i progetti, la continuita' della sessione
 e il funzionamento della sandbox Copilot.
+
+## Nuove verifiche di isolamento
+
+Il sorgente ora blocca l'avvio isolato se ci sono sessioni occupate o task
+in corso, senza modificarne lo stato. I test MCP verificano questo controllo.
+
+Una prova con dati fittizi ha verificato dal server MCP la creazione e la
+modifica di file con la CLI Copilot reale, usando un container ristretto
+senza rete. La prova disabilitava la sandbox interna della CLI e usava
+quella esterna del container: non dimostra l'equivalenza delle protezioni
+e non e' stata attivata per i progetti reali.
