@@ -45,3 +45,16 @@ editoriale restano da correggere e verificare.
 
 Nessun incarico duplicato, riavvio o deploy e' stato eseguito. Lia puo'
 recuperare la risposta con `copilot_session_read` nella sessione esistente.
+
+## Incidente durante la verifica LXD
+
+Un mio comando informativo `lxc image list` ha attivato il demone LXD
+tramite socket. All'avvio, LXD ha disabilitato la restrizione AppArmor sugli
+user namespace e creato un override temporaneo. Questo cambiamento globale
+e' stato un effetto collaterale non previsto del mio controllo, non una
+correzione accettabile della sandbox.
+
+La verifica successiva non ha rilevato istanze LXD. Il valore previsto dalla
+configurazione di sistema per la restrizione user namespace e' 1; il
+ripristino richiede un'operazione amministrativa dell'operatore. La soluzione
+mirata della sandbox e il collaudo dopo il ripristino restano aperti.
