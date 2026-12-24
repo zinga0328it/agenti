@@ -31,3 +31,16 @@ La sessione segnalata risultava aperta durante la verifica. Non sono stati
 eseguiti deploy, riavvii o modifiche ai dati di produzione. Il titolare ha
 scelto la conferma tramite ChatGPT; la configurazione del connettore deve
 richiedere la conferma a ogni operazione di scrittura.
+
+## Aggiornamento sull'incarico segnalato
+
+Alla verifica del 24 dicembre dopo le 11:34 UTC, il quarto incarico risulta
+terminato alle 11:32:44 UTC con stato `done`, exit code 0 e risposta salvata;
+la sessione e' aperta e disponibile. Non risultava un worker Copilot attivo
+sotto il servizio. Il launcher usa stdin chiuso e `--no-ask-user`; il limite
+di esecuzione del processo e' 30 minuti. Il codice di uscita non dimostra
+che gli obiettivi richiesti siano stati completati: sandbox e integrazione
+editoriale restano da correggere e verificare.
+
+Nessun incarico duplicato, riavvio o deploy e' stato eseguito. Lia puo'
+recuperare la risposta con `copilot_session_read` nella sessione esistente.
