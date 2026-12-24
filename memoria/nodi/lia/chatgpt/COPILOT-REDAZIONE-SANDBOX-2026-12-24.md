@@ -169,3 +169,18 @@ modifica di file con la CLI Copilot reale, usando un container ristretto
 senza rete. La prova disabilitava la sandbox interna della CLI e usava
 quella esterna del container: non dimostra l'equivalenza delle protezioni
 e non e' stata attivata per i progetti reali.
+
+## Flusso di verifica richiesto
+
+Il flusso concordato e': Lia invia il lavoro a Copilot; Copilot modifica il
+checkout locale e restituisce un report; il proprietario esamina report e
+diff con Lia e poi lancia l'approvazione dalla propria sessione SSH.
+Lo script `/usr/local/bin/aprova.sh ID` e la coda locale sono installati e
+collaudati con una richiesta sintetica. Il tunnel MCP attivo non e' ancora
+stato riconfigurato per esporre questi tool a Lia; quindi Lia non puo'
+ancora creare una richiesta reale per l'approvazione SSH.
+
+Il codice sorgente e' rimasto nel checkout locale, non e' stato pubblicato
+su GitHub. Questo rapporto sanitizzato documenta stato e test; GitHub non
+attiva il connettore sul server. L'esperimento Copilot usa un provider
+sintetico e non ha inviato codice del progetto a GitHub Copilot.
