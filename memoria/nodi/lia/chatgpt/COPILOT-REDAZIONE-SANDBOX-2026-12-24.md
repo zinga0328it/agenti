@@ -60,3 +60,17 @@ non disattivarla automaticamente; l'override temporaneo e' stato conservato
 fuori dalla directory sysctl. Il servizio MCP e la sessione sono rimasti
 attivi. La soluzione mirata della sandbox e il collaudo dopo il ripristino
 restano aperti.
+
+## Aggiornamento redazione locale
+
+Nel sorgente locale e' stata preparata una migrazione aggiuntiva per registrare
+in transazione il nonce, l'operazione e l'attore dichiarato. Il riutilizzo
+concorrente dello stesso nonce viene rifiutato. La richiesta MCP di
+pubblicazione restituisce uno stato di approvazione terminale necessaria e non
+pubblica; la pubblicazione manuale resta separata.
+
+Test unitari e test concorrenti su PostgreSQL temporaneo senza rete sono
+passati; la migrazione non e' stata applicata in produzione. L'attore MCP
+resta un'identita' dichiarata, non la prova dell'identita' del titolare.
+Il collegamento ALE-SWARM al programma editoriale e la soluzione della
+sandbox restano da realizzare e verificare prima di qualsiasi deploy.
