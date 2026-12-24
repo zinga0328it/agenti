@@ -147,3 +147,14 @@ per la coda comandi e le sessioni Copilot; non e' stato eseguito alcun
 comando tramite la coda reale. L'operatore ha chiesto di mantenere
 disponibili tutti i progetti. Accessi, sessione nel nuovo account e
 sandbox restano da collaudare prima dell'attivazione.
+
+## Installazione parziale e prova reale
+
+Sono stati installati l'account separato, l'helper, la coda protetta e lo
+script di approvazione. Un collaudo con dati sintetici ha verificato il
+percorso reale MCP isolato, ZINGA, approvazione, esecuzione e audit.
+La sessione esistente e' ancora aperta e il tunnel non e' stato riavviato.
+
+La coda non e' ancora collegata a Lia. Prima del passaggio restano da
+garantire l'accesso sicuro a tutti i progetti, la continuita' della sessione
+e il funzionamento della sandbox Copilot.
