@@ -141,3 +141,9 @@ risultava ancora aperta e non erano in corso incarichi.
 Il nuovo percorso non e' attivo: restano da verificare la policy ZINGA
 reale, gli accessi ai progetti, la continuita' della sessione e la sandbox.
 Non sono stati effettuati deploy o riavvii del servizio.
+
+Successivamente ZINGA reale ha autorizzato entrambe le richieste sintetiche
+per la coda comandi e le sessioni Copilot; non e' stato eseguito alcun
+comando tramite la coda reale. L'operatore ha chiesto di mantenere
+disponibili tutti i progetti. Accessi, sessione nel nuovo account e
+sandbox restano da collaudare prima dell'attivazione.
