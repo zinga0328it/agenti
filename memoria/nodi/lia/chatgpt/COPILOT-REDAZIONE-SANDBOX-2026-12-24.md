@@ -74,3 +74,17 @@ passati; la migrazione non e' stata applicata in produzione. L'attore MCP
 resta un'identita' dichiarata, non la prova dell'identita' del titolare.
 Il collegamento ALE-SWARM al programma editoriale e la soluzione della
 sandbox restano da realizzare e verificare prima di qualsiasi deploy.
+
+## Separazione dei privilegi editoriali
+
+E' stata preparata localmente una migrazione che separa il ruolo MCP
+dall'editore: il ruolo MCP non puo' leggere la tabella delle bozze ne'
+eseguire la funzione di pubblicazione. L'anteprima usa una vista dedicata.
+La migrazione non e' stata applicata in produzione.
+
+I test su PostgreSQL temporaneo senza rete hanno verificato i permessi,
+elenco, bozza, anteprima, richiesta di pubblicazione, nota, rifiuto del
+replay concorrente e controlli editoriali esistenti. La pubblicazione nel
+test e' stata simulata nel database isolato, non tramite Termux o sul sito.
+Restano da realizzare e collaudare il ponte ALE-SWARM, il provisioning
+protetto e la correzione mirata della sandbox; nessun deploy eseguito.
