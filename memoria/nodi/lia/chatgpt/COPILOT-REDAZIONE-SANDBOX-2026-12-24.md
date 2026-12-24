@@ -125,3 +125,19 @@ quando si rimuovono temporaneamente le maschere Docker su `/proc` nel solo
 container di test. Questa opzione riduce una protezione e non e' stata
 adottata ne' distribuita: serve prima una protezione equivalente verificata.
 La restrizione AppArmor globale e' rimasta attiva e la sessione e' aperta.
+
+## Coda comandi e isolamento
+
+E' stata preparata localmente una coda che richiede la conferma esplicita
+del comando esatto prima dell'esecuzione. Un intermediario limita le
+richieste a ZINGA senza consegnare le chiavi del nodo al servizio isolato.
+ZINGA attesta il nodo, non l'identita' della persona.
+
+I test mirati e un collaudo completo senza rete sono passati, usando un
+broker ZINGA simulato: approvazione, esecuzione, stato e audit sono stati
+verificati. Non e' una verifica di ZINGA reale. La sessione esistente
+risultava ancora aperta e non erano in corso incarichi.
+
+Il nuovo percorso non e' attivo: restano da verificare la policy ZINGA
+reale, gli accessi ai progetti, la continuita' della sessione e la sandbox.
+Non sono stati effettuati deploy o riavvii del servizio.
