@@ -322,7 +322,8 @@ fn tool_definitions() -> Vec<Value> {
         tool("ale_dev_delegate", "Delegate project work", "Delegate to Copilot or Codex CLI. Codex runs in an isolated container with a dedicated auth profile and OpenAI-only proxy egress; normal operations require no confirmation. A source snapshot is created first and prompts are not persisted.", json!({
             "project_id": { "type": "string", "minLength": 1, "maxLength": 1024 },
             "provider": { "type": "string", "enum": ["copilot", "codex"] },
-            "prompt": { "type": "string", "minLength": 1, "maxLength": 8192 }
+            "prompt": { "type": "string", "minLength": 1, "maxLength": 8192 },
+            "session_id": { "type": "string", "minLength": 36, "maxLength": 36, "description": "Optional existing Copilot session UUID. It is scoped to project_id and kept separate from task_id." }
         }), &["project_id", "provider", "prompt"]),
         tool("ale_dev_security_scan", "Scan project security", "Run Codex Security in an isolated container using its separate auth profile and OpenAI-only proxy egress. Findings are never patched automatically and output is available through the task log.", json!({
             "project_id": { "type": "string", "minLength": 1, "maxLength": 1024 }
@@ -1231,6 +1232,7 @@ async fn call_tool(
                     required_string(args, "project_id")?,
                     "codex",
                     required_string(args, "prompt")?,
+                    None,
                 )
                 .await
         }
@@ -1553,16 +1555,23 @@ async fn call_tool(
                     required_string(args, "kind")?,
                     None,
                     target,
+                    None,
                 )
                 .await
         }
         "ale_dev_delegate" => {
-            only_keys(args, &["project_id", "provider", "prompt"])?;
+            only_keys(args, &["project_id", "provider", "prompt", "session_id"])?;
+            let session_id = match args.get("session_id") {
+                None => None,
+                Some(Value::String(value)) => Some(value.as_str()),
+                _ => return Err("Copilot session_id must be a UUID string.".into()),
+            };
             crate::ale_dev::AleDev::new(db.clone())
                 .delegate(
                     required_string(args, "project_id")?,
                     required_string(args, "provider")?,
                     required_string(args, "prompt")?,
+                    session_id,
                 )
                 .await
         }
@@ -1804,6 +1813,13 @@ mod tests {
         assert!(names.contains(&"ale_dev_write_file"));
         assert!(names.contains(&"ale_dev_start_task"));
         assert!(names.contains(&"ale_dev_delegate"));
+        let delegate = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "ale_dev_delegate")
+            .unwrap();
+        assert!(delegate["inputSchema"]["properties"]["session_id"].is_object());
         assert!(names.contains(&"ale_dev_security_scan"));
         assert!(names.contains(&"ale_dev_snapshot_project"));
         assert!(names.contains(&"ale_dev_rollback_project"));

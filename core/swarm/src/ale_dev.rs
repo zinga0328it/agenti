@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 const EINSTEIN_ROOT: &str = "/home/ale/einstein";
 const STATE_ROOT: &str = "/home/ale/einstein/.ale-swarm";
+const COPILOT_MODEL_ARGS: [&str; 2] = ["--model", "gpt-5.3-codex"];
 const DEV_IMAGE: &str = "ale-swarm-dev:latest";
 const CODEX_NETWORK: &str = "ale-swarm-openai-internal";
 const OPENAI_PROXY_ALIAS: &str = "openai-proxy";
@@ -37,6 +38,7 @@ type DevTaskRow = (
     Option<i64>,
     String,
     String,
+    Option<String>,
     Option<String>,
     Option<String>,
 );
@@ -112,6 +114,8 @@ impl AleDev {
                 target TEXT,
                 status TEXT NOT NULL,
                 snapshot_id TEXT,
+                session_id TEXT,
+                resume_session INTEGER NOT NULL DEFAULT 0,
                 log TEXT NOT NULL DEFAULT '',
                 exit_code INTEGER,
                 created_at TEXT NOT NULL,
@@ -137,6 +141,20 @@ impl AleDev {
                 .execute(self.db.pool())
                 .await
                 .map_err(|_| "ALE development storage migration failed.".to_string())?;
+        }
+        if !columns.iter().any(|column| column.1 == "session_id") {
+            sqlx::query("ALTER TABLE ale_dev_tasks ADD COLUMN session_id TEXT")
+                .execute(self.db.pool())
+                .await
+                .map_err(|_| "ALE development storage migration failed.".to_string())?;
+        }
+        if !columns.iter().any(|column| column.1 == "resume_session") {
+            sqlx::query(
+                "ALTER TABLE ale_dev_tasks ADD COLUMN resume_session INTEGER NOT NULL DEFAULT 0",
+            )
+            .execute(self.db.pool())
+            .await
+            .map_err(|_| "ALE development storage migration failed.".to_string())?;
         }
         sqlx::query(
             "CREATE TABLE IF NOT EXISTS ale_dev_backups (
@@ -461,6 +479,7 @@ impl AleDev {
         kind: &str,
         prompt: Option<&str>,
         target: Option<&str>,
+        session_id: Option<&str>,
     ) -> Result<Value, String> {
         self.ensure_schema().await?;
         if !TASK_KINDS.contains(&kind) {
@@ -501,9 +520,28 @@ impl AleDev {
             (_, None) => None,
         };
         let id = format!("dev-{}", Uuid::new_v4());
+        let (session_id, resume_session) = match (kind, session_id) {
+            ("copilot", Some(value)) => {
+                Uuid::parse_str(value)
+                    .map_err(|_| "Copilot session_id must be a valid UUID.".to_string())?;
+                let owner: Option<(String,)> = sqlx::query_as(
+                    "SELECT project_id FROM ale_dev_tasks WHERE session_id=? LIMIT 1",
+                )
+                .bind(value)
+                .fetch_optional(self.db.pool())
+                .await
+                .map_err(|_| "Could not validate the Copilot session.".to_string())?;
+                if owner.is_some_and(|row| row.0 != project_id) {
+                    return Err("Copilot session_id belongs to another project.".into());
+                }
+                (Some(value.to_string()), true)
+            }
+            ("copilot", None) => (Some(Uuid::new_v4().to_string()), false),
+            (_, _) => (None, false),
+        };
         let now = Utc::now().to_rfc3339();
-        sqlx::query("INSERT INTO ale_dev_tasks (id,project_id,kind,target,status,created_at,updated_at) VALUES (?,?,?,?,'queued',?,?)")
-            .bind(&id).bind(project_id).bind(kind).bind(target_path).bind(&now).bind(&now)
+        sqlx::query("INSERT INTO ale_dev_tasks (id,project_id,kind,target,session_id,resume_session,status,created_at,updated_at) VALUES (?,?,?,?,?,?,'queued',?,?)")
+            .bind(&id).bind(project_id).bind(kind).bind(target_path).bind(&session_id).bind(resume_session).bind(&now).bind(&now)
             .execute(self.db.pool()).await.map_err(|_| "Could not persist the development task.".to_string())?;
         let prompt_hash = prompt.map(|value| hex::encode(Sha256::digest(value.as_bytes())));
         if self
@@ -527,7 +565,9 @@ impl AleDev {
         tokio::spawn(async move {
             dev.execute_task(&task_id, prompt).await;
         });
-        Ok(json!({"task_id": id, "project_id": project_id, "kind": kind, "status": "queued"}))
+        Ok(
+            json!({"task_id": id, "project_id": project_id, "kind": kind, "status": "queued", "session_id": session_id}),
+        )
     }
 
     pub async fn delegate(
@@ -535,6 +575,7 @@ impl AleDev {
         project_id: &str,
         provider: &str,
         prompt: &str,
+        session_id: Option<&str>,
     ) -> Result<Value, String> {
         if !matches!(provider, "copilot" | "codex") {
             return Err("Only Copilot and Codex CLI delegation is available.".into());
@@ -544,7 +585,7 @@ impl AleDev {
                 "Codex executor is not authenticated. Configure its dedicated login in {STATE_ROOT}/auth/codex."
             ));
         }
-        self.start_task(project_id, provider, Some(prompt), None)
+        self.start_task(project_id, provider, Some(prompt), None, session_id)
             .await
     }
 
@@ -554,19 +595,29 @@ impl AleDev {
                 "Codex Security executor is not authenticated. Configure its dedicated login in {STATE_ROOT}/auth/security."
             ));
         }
-        self.start_task(project_id, "codex_security", None, None)
+        self.start_task(project_id, "codex_security", None, None, None)
             .await
     }
 
     pub async fn get_task(&self, task_id: &str) -> Result<Value, String> {
         self.ensure_schema().await?;
         let task: Option<DevTaskRow> = sqlx::query_as(
-            "SELECT id,project_id,kind,status,exit_code,log,updated_at,snapshot_id,target FROM ale_dev_tasks WHERE id=?",
+            "SELECT id,project_id,kind,status,exit_code,log,updated_at,snapshot_id,target,session_id FROM ale_dev_tasks WHERE id=?",
         ).bind(task_id).fetch_optional(self.db.pool()).await.map_err(|_| "Could not retrieve the task.".to_string())?;
-        let (id, project_id, kind, status, exit_code, log, updated_at, snapshot_id, target) =
-            task.ok_or("Task was not found.")?;
+        let (
+            id,
+            project_id,
+            kind,
+            status,
+            exit_code,
+            log,
+            updated_at,
+            snapshot_id,
+            target,
+            session_id,
+        ) = task.ok_or("Task was not found.")?;
         Ok(
-            json!({"task_id": id, "project_id": project_id, "kind": kind, "status": status, "exit_code": exit_code, "log": log, "updated_at": updated_at, "snapshot_id": snapshot_id, "target": target}),
+            json!({"task_id": id, "project_id": project_id, "kind": kind, "status": status, "exit_code": exit_code, "log": log, "updated_at": updated_at, "snapshot_id": snapshot_id, "target": target, "session_id": session_id}),
         )
     }
 
@@ -627,15 +678,15 @@ impl AleDev {
 
     async fn execute_task(&self, task_id: &str, prompt: Option<String>) {
         let _guard = WORKSPACE_LOCK.lock().await;
-        let task: Option<(String, String, Option<String>)> = sqlx::query_as(
-            "SELECT project_id,kind,target FROM ale_dev_tasks WHERE id=? AND status='queued'",
+        let task: Option<(String, String, Option<String>, Option<String>, i64)> = sqlx::query_as(
+            "SELECT project_id,kind,target,session_id,resume_session FROM ale_dev_tasks WHERE id=? AND status='queued'",
         )
         .bind(task_id)
         .fetch_optional(self.db.pool())
         .await
         .ok()
         .flatten();
-        let Some((project_id, kind, target)) = task else {
+        let Some((project_id, kind, target, session_id, resume_session)) = task else {
             return;
         };
         let now = Utc::now().to_rfc3339();
@@ -682,7 +733,14 @@ impl AleDev {
         }
         let result = match kind.as_str() {
             "copilot" | "codex" => {
-                run_agent(&project_id, &kind, prompt.as_deref().unwrap_or_default()).await
+                run_agent(
+                    &project_id,
+                    &kind,
+                    prompt.as_deref().unwrap_or_default(),
+                    session_id.as_deref(),
+                    resume_session != 0,
+                )
+                .await
             }
             "codex_security" => run_security_scan(&project_id, task_id).await,
             _ => run_container(&project_id, &kind, target.as_deref()).await,
@@ -970,6 +1028,8 @@ async fn run_agent(
     project_id: &str,
     provider: &str,
     prompt: &str,
+    session_id: Option<&str>,
+    resume_session: bool,
 ) -> Result<(i32, String), String> {
     let project = project_dir(project_id)?;
     reject_sensitive_tree(&project)?;
@@ -984,6 +1044,13 @@ async fn run_agent(
             let mut command = Command::new("/home/ale/.local/bin/copilot");
             command
                 .current_dir(&project)
+                .args(COPILOT_MODEL_ARGS)
+                .arg(if resume_session {
+                    "--resume"
+                } else {
+                    "--session-id"
+                })
+                .arg(session_id.unwrap_or_default())
                 .args([
                     "--prompt",
                     prompt,
@@ -999,13 +1066,18 @@ async fn run_agent(
                     "edit",
                     "grep",
                     "glob",
+                    "shell",
                     "--allow-tool",
                     "view",
                     "edit",
+                    "write",
                     "grep",
                     "glob",
-                    "--deny-tool",
-                    "shell",
+                    "shell(python3:*)",
+                    "shell(test:*)",
+                    "shell(cat:*)",
+                    "shell(wc:*)",
+                    "shell(printf:*)",
                 ]);
             command
         }
@@ -2031,6 +2103,11 @@ fn prune_empty_dirs(root: &Path, directory: &Path) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copilot_uses_explicit_model_selection() {
+        assert_eq!(COPILOT_MODEL_ARGS, ["--model", "gpt-5.3-codex"]);
+    }
 
     #[test]
     fn project_paths_reject_absolute_traversal_and_symlinks() {
