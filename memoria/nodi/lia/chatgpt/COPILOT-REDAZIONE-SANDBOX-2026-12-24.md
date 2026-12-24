@@ -54,7 +54,9 @@ user namespace e creato un override temporaneo. Questo cambiamento globale
 e' stato un effetto collaterale non previsto del mio controllo, non una
 correzione accettabile della sandbox.
 
-La verifica successiva non ha rilevato istanze LXD. Il valore previsto dalla
-configurazione di sistema per la restrizione user namespace e' 1; il
-ripristino richiede un'operazione amministrativa dell'operatore. La soluzione
-mirata della sandbox e il collaudo dopo il ripristino restano aperti.
+La verifica successiva non ha rilevato istanze LXD. La restrizione user
+namespace e' stata ripristinata a 1 e verificata. LXD e' stato configurato per
+non disattivarla automaticamente; l'override temporaneo e' stato conservato
+fuori dalla directory sysctl. Il servizio MCP e la sessione sono rimasti
+attivi. La soluzione mirata della sandbox e il collaudo dopo il ripristino
+restano aperti.
