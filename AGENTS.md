@@ -140,6 +140,23 @@ Se il percorso live non e' disponibile o viene rifiutato, fermarsi, riportare
 "NON VERIFICATO" con il punto esatto del blocco e correggere quel percorso.
 Non sostituire il test mancante con una simulazione e non dichiarare successo.
 
+## 5.2. Flusso obbligatorio ALE-APPROVAL: card ChatGPT e terminale
+
+Il flusso di approvazione ha due conferme distinte e non devono essere confuse:
+
+1. **Preparazione**: l'agente produce il comando esatto, il percorso, il diff e il motivo. Non esegue nulla.
+2. **Card ChatGPT — conferma prima dell'invio**: Lia mostra la proposta all'operatore. Il pulsante deve consentire di confermare o rifiutare l'invio della richiesta a ZINGA.
+3. **Creazione della richiesta**: solo dopo la conferma ChatGPT, ALE-APPROVAL invia a ZINGA il comando esatto. ZINGA crea una richiesta `pending` con ID, scadenza e hash.
+4. **Card ALE-APPROVAL — richiesta pending**: la chat deve mostrare lo stato della richiesta e il comando di approvazione, con le azioni `Copia comando di approvazione` e `Aggiorna stato`. Questa card non esegue il comando.
+5. **Approvazione terminale**: l'operatore apre il terminale e controlla comando, percorso, progetto, hash e scadenza tramite `/usr/local/bin/aprova.sh ID`. L'esecuzione avviene solo dopo la conferma esplicita nel terminale.
+6. **Aggiornamento stato**: dopo l'azione terminale, Lia consulta lo stato della richiesta e mostra `approved`, `rejected`, `expired`, `running` o `completed`, insieme all'esito reale.
+7. **Chiusura**: ogni richiesta deve essere deduplicata, avere audit e non può essere riutilizzata per un comando diverso.
+
+La card ChatGPT del punto 2 è obbligatoria: una richiesta `pending` restituita solo come testo o solo come ID **non equivale** a una conferma visuale. La card del punto 4 è separata e compare soltanto dopo la creazione della richiesta. I test devono verificare entrambe le card, il rifiuto, la scadenza, il doppio invio e l'aggiornamento dello stato; un test del solo helper terminale non dimostra il flusso completo.
+
+Vincoli invariati: nessuna esecuzione automatica, nessuna approvazione implicita, nessun invio di file privati a GitHub/Copilot, backup prima delle modifiche e rollback disponibile per ogni cambiamento live.
+
+
 ## 6. Cosa NON deve mai finire nel Git
 
 Non commitare mai, in nessun ramo:
