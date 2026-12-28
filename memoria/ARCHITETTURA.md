@@ -290,6 +290,53 @@ Gli specialisti non si auto-attivano. L'orchestratore crea/delega job e stabilis
 
 Ogni agente lavora esclusivamente nel proprio dominio di responsabilita e privilegi e comunica tramite le interfacce previste.
 
+### 3.1 Workspace separati e confini di scrittura
+
+Il coordinatore di Lia pianifica e assegna il lavoro, ma non scrive nella
+cartella operativa assegnata a un agente. Ogni agente specialista puo scrivere
+soltanto nel workspace del proprio incarico; non puo modificare le cartelle di
+altri agenti, le aree condivise o i file live del sistema.
+
+Il coordinatore legge i risultati, controlla il diff e i test e prepara
+l'integrazione. La scrittura nelle configurazioni condivise o live e riservata
+al coordinatore, e avviene solo dopo il controllo e l'approvazione
+dell'operatore. Gli agenti non ricevono `sudo` o accesso di scrittura a
+`/etc`, `/var/www`, servizi, firewall, tunnel o altre aree di produzione.
+Questa regola descrive l'architettura voluta: non attesta che i permessi Linux
+siano gia stati creati o verificati.
+
+Ogni progetto e ogni agente ha `AGENTE.md` con ruolo, perimetro e regole
+operative e `LEGGIMI.md` con contesto, mappa dei moduli, istruzioni di test e
+dipendenze. Prima di lavorare l'agente legge entrambi e conferma il percorso
+assegnato. Il coordinatore fornisce i documenti e l'incarico esplicito; la
+presenza di un file di istruzioni non concede privilegi di sistema.
+
+Il codice e organizzato in moduli con interfacce esplicite, non in file
+monolitici. Rust e il linguaggio predefinito per coordinator, agenti e
+componenti; Python e ammesso soltanto quando il compito non e ragionevolmente
+realizzabile in Rust, con motivazione documentata. Ogni modifica resta nella
+cartella del modulo assegnato e produce diff, test ed esito verificabili.
+
+Per un nuovo sito, il progetto si sviluppa e si verifica nella propria
+directory di lavoro. Gli specialisti Apache e Cloudflare preparano modifiche
+separate e circoscritte; gli specialisti di sicurezza fanno lo stesso per le
+proprie aree (per esempio nftables, Fail2Ban, Tor, Falco o SSH). Nessun
+agente riscrive il file master condiviso: consegna un modulo o una proposta
+di modifica all'area assegnata. Dopo revisione del diff e controllo
+dell'operatore, il coordinatore integra i moduli e pubblica il sito nella
+DocumentRoot del cliente. Le porte e i flussi devono rispettare le regole
+locali gia documentate; nessuna porta, tunnel o regola firewall viene attivata
+implicitamente. La promozione di componenti nel CORE resta riservata al CORE
+Gatekeeper secondo la sezione 11; il coordinatore prepara e sottopone la
+proposta ma non scavalca il Gatekeeper.
+
+I template iniziali per i due documenti sono in
+`memoria/templates/agente/`. L'architettura specifica del coordinatore di Lia
+e il suo stato di implementazione sono in
+`memoria/nodi/lia/chatgpt/ARCHITETTURA.md`. Questi documenti sono specifiche,
+non agenti attivi: la creazione di processi, account, sandbox, permessi Linux,
+integrazioni o deploy richiede un'attivita successiva e una verifica esplicita.
+
 ## 4. Architetto temporaneo
 Se una richiesta richiede una capacita assente o una modifica delle fondamenta, l'orchestratore **non improvvisa**.
 
