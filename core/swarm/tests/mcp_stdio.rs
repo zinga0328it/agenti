@@ -111,7 +111,7 @@ async fn stdio_server_supports_mcp_and_swarm_job_lifecycle() {
 
     let listed = request(&mut stdin, &mut stdout, 2, "tools/list", json!({}));
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 45);
+    assert_eq!(tools.len(), 46);
     for name in [
         "swarm_node_status",
         "swarm_list_specialists",
@@ -139,6 +139,12 @@ async fn stdio_server_supports_mcp_and_swarm_job_lifecycle() {
         .iter()
         .any(|t| t["name"] == "swarm_dispatch_ragno_lab"));
     assert!(tools.iter().any(|t| t["name"] == "ale_dev_write_file"));
+    let prepare_agent = tools
+        .iter()
+        .find(|tool| tool["name"] == "ale_dev_prepare_agent")
+        .unwrap();
+    assert_eq!(prepare_agent["annotations"]["readOnlyHint"], false);
+    assert_eq!(prepare_agent["annotations"]["idempotentHint"], true);
     assert!(tools.iter().any(|t| t["name"] == "ale_dev_delegate"));
     assert!(!tools
         .iter()

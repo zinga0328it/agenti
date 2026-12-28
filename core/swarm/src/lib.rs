@@ -8,6 +8,7 @@
 //! - Lia: Coordinamento tramite MCP
 
 pub mod aaa_lab_dispatch;
+pub mod agent_workspace;
 pub mod ale_dev;
 pub mod audit;
 pub mod broker;

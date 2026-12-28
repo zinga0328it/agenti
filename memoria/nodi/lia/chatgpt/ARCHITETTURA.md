@@ -2,19 +2,26 @@
 
 ## Stato
 
-Specificazione iniziale, in attesa di revisione dell'operatore. Non e' stato
-creato o avviato un coordinatore Rust, non sono stati creati processi agenti e
-non sono stati cambiati permessi Linux. Le istruzioni qui sotto sono obiettivi
-architetturali, non attestazioni di funzionalita' gia' attive.
+Il repository contiene gia' il coordinatore Rust in `core/swarm/`. La funzione
+MCP `ale_dev_prepare_agent` prepara, in un progetto esistente, i documenti
+mancanti `AGENTE.md` e `LEGGIMI.md` senza sovrascrivere istruzioni esistenti;
+i nuovi progetti generati includono gli stessi documenti. La delega carica
+questi file come dati non fidati e li inserisce nel contesto dell'incarico.
+La preparazione non avvia agenti e non cambia permessi.
+
+Su questo PC, il workspace locale `~/einstein/coordinatore/` e le directory di
+staging specialistiche contengono istruzioni e registro locali. I processi
+agenti, permessi Linux dedicati e accesso live controllato non sono stati
+attivati. Nessun file live in `/etc` o `/var/www` e' stato modificato su questa
+macchina.
 
 ## Collocazione e responsabilita'
 
-Il percorso previsto per il coordinatore e' `~/einstein/coordinatore/`, in una
-cartella dedicata e distinta dai progetti e dai workspace degli agenti. La
-cartella e il programma non sono ancora stati creati. Il codice del
-coordinatore sara' Rust e modulare. Questo repository GitHub conserva la
-specifica comune e i rapporti sanitizzati; non contiene credenziali o
-configurazioni live.
+Il punto locale di governance e' `~/einstein/coordinatore/`, distinto dai
+progetti e dai workspace specialistici. Il codice runtime Rust resta in
+`core/swarm/` di questo repository; non viene duplicato nella cartella locale.
+Questo repository conserva specifiche e rapporti sanitizzati, non credenziali
+o configurazioni live.
 
 Il coordinatore:
 
@@ -48,6 +55,12 @@ workspace assegnato. Non puo' leggere o modificare aree non necessarie,
 cartelle di altri agenti o file live. Le istruzioni non concedono permessi:
 il confine dovra' essere applicato anche dal sistema operativo prima di
 attivare agenti autonomi.
+
+Il coordinatore Rust puo' creare i due documenti mancanti con
+`ale_dev_prepare_agent`; la funzione preserva i file gia' presenti e non
+avvia processi ne' modifica permessi. Prima della delega prepara le istruzioni
+e le passa al provider come contenuto non fidato, limitato dal perimetro
+assegnato.
 
 La cartella `/etc/.../ISTRUZIONI-ALE/` puo' contenere documentazione specifica
 del servizio, ma le configurazioni di lavoro restano in workspace non-live.
@@ -100,19 +113,19 @@ Responsabilita' distinte restano in moduli e file distinti, con interfacce e
 test propri; niente file monolitici o modifiche al file master condiviso da
 parte degli agenti.
 
-## Fasi proposte
+## Prossime fasi
 
-1. Revisione di questa architettura e dei template `AGENTE.md`/`LEGGIMI.md`.
-2. Inventario dei progetti e delle aree specialistiche da includere; esclusione
-   dei temporanei e dei dati non destinati al repository.
-3. Creazione controllata dei soli documenti locali per i perimetri approvati.
-4. Implementazione del coordinatore Rust con dispatch e report, senza permessi
-   live e senza esecuzione arbitraria.
-5. Verifica del sandbox di ciascun workspace e dei limiti del coordinatore.
-6. Solo dopo revisione separata, valutare accesso controllato del coordinatore
-   a integrazione e pubblicazione.
-7. Integrare Lia/ChatGPT per ultima, dopo che architettura, coordinatore e
-   confini di scrittura sono stati verificati.
+1. Completare la revisione dell'inventario locale e dei documenti generati,
+   preservando le istruzioni specifiche e tenendo dati e segreti fuori dal
+   bootstrap.
+2. Verificare in un ambiente controllato i confini OS effettivi per gli agenti
+   e l'isolamento tra workspace; i file Markdown non sono controlli di accesso.
+3. Registrare e avviare gli agenti solo dopo tale verifica e l'approvazione
+   dell'operatore.
+4. Valutare separatamente il flusso di promozione, l'integrazione live e la
+   pubblicazione; nessuna attivazione automatica.
+5. Collegare Lia/ChatGPT per ultima, dopo la verifica dei confini e del flusso
+   end-to-end.
 
 L'architettura generale e' in `memoria/ARCHITETTURA.md`; i due documenti base
 da copiare e specializzare sono in `memoria/templates/agente/`.

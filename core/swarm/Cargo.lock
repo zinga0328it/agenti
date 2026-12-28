@@ -23,6 +23,7 @@ dependencies = [
  "chrono",
  "ed25519-dalek",
  "hex",
+ "libc",
  "parking_lot",
  "rand",
  "serde",

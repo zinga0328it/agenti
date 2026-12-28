@@ -203,7 +203,7 @@ impl AleDev {
         }
         std::fs::create_dir(&project)
             .map_err(|_| "Could not create the project workspace.".to_string())?;
-        let files = template_files(name, template);
+        let files = template_files(name, template, &id);
         for (relative, content) in files {
             let path = project.join(relative);
             if let Some(parent) = path.parent() {
@@ -253,6 +253,27 @@ impl AleDev {
         self.audit("ALE_DEV_PROJECTS_LISTED", "", json!({"count": items.len()}))
             .await?;
         Ok(json!({"items": items}))
+    }
+
+    pub async fn prepare_agent(&self, project_id: &str) -> Result<Value, String> {
+        self.ensure_schema().await?;
+        let project = project_dir(project_id)?;
+        self.audit("ALE_DEV_AGENT_PREPARATION_STARTED", project_id, json!({}))
+            .await?;
+        let created = crate::agent_workspace::ensure_project_guidance(&project, project_id)?;
+        self.audit(
+            "ALE_DEV_AGENT_PREPARED",
+            project_id,
+            json!({"created_files": created}),
+        )
+        .await?;
+        Ok(json!({
+            "project_id": project_id,
+            "path": project,
+            "created_files": created,
+            "agent_started": false,
+            "permissions_changed": false
+        }))
     }
 
     pub async fn create_directory(
@@ -585,6 +606,7 @@ impl AleDev {
                 "Codex executor is not authenticated. Configure its dedicated login in {STATE_ROOT}/auth/codex."
             ));
         }
+        self.prepare_agent(project_id).await?;
         self.start_task(project_id, provider, Some(prompt), None, session_id)
             .await
     }
@@ -1033,8 +1055,9 @@ async fn run_agent(
 ) -> Result<(i32, String), String> {
     let project = project_dir(project_id)?;
     reject_sensitive_tree(&project)?;
+    let prompt = crate::agent_workspace::compose_prompt(&project, prompt)?;
     if provider == "codex" {
-        return run_codex_container(project_id, "codex", prompt, None).await;
+        return run_codex_container(project_id, "codex", &prompt, None).await;
     }
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -1053,7 +1076,7 @@ async fn run_agent(
                 .arg(session_id.unwrap_or_default())
                 .args([
                     "--prompt",
-                    prompt,
+                    &prompt,
                     "--silent",
                     "--no-auto-update",
                     "--no-ask-user",
@@ -1548,13 +1571,14 @@ fn project_id(name: &str) -> String {
     format!("{}-{}", slug, &Uuid::new_v4().simple().to_string()[..8])
 }
 
-fn template_files(name: &str, template: &str) -> Vec<(&'static str, String)> {
+fn template_files(name: &str, template: &str, project_id: &str) -> Vec<(&'static str, String)> {
     let mut files = vec![
         ("docs/README.md", format!("# {}\n\nDocumentazione dell'esperimento.\n", name)),
         ("results/README.md", "Risultati e output dell'esperimento.\n".into()),
         ("tests/README.md", "Test automatici dell'esperimento.\n".into()),
         (".gitignore", ".venv/\n__pycache__/\n.pytest_cache/\ntarget/\n.lake/\nresults/*\n!results/README.md\n".into()),
     ];
+    files.extend(crate::agent_workspace::project_guidance_files(project_id));
     match template {
         "cargo" => files.extend([
             ("Cargo.toml", format!("[package]\nname = \"{}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n", package_name(name))),
@@ -2259,20 +2283,31 @@ mod tests {
 
     #[test]
     fn generated_projects_have_known_entrypoints() {
-        let cargo = template_files("demo", "cargo");
+        let cargo = template_files("demo", "cargo", "demo-1234abcd");
         assert!(cargo.iter().any(|(path, _)| *path == "Cargo.toml"));
         assert!(cargo.iter().any(|(path, _)| *path == "src/main.rs"));
-        let lean = template_files("demo", "lean");
+        let lean = template_files("demo", "lean", "demo-1234abcd");
         assert!(lean.iter().any(|(path, _)| *path == "lean-toolchain"));
         assert!(lean.iter().any(|(path, _)| *path == "Main.lean"));
-        let python = template_files("demo", "python");
+        let python = template_files("demo", "python", "demo-1234abcd");
         assert!(python.iter().any(|(path, _)| *path == "main.py"));
         assert!(python.iter().any(|(path, _)| *path == "requirements.txt"));
         for template in ["empty", "cargo", "lean", "python"] {
-            let files = template_files("demo", template);
-            for expected in ["docs/README.md", "results/README.md", "tests/README.md"] {
+            let files = template_files("demo", template, "demo-1234abcd");
+            for expected in [
+                "docs/README.md",
+                "results/README.md",
+                "tests/README.md",
+                "AGENTE.md",
+                "LEGGIMI.md",
+            ] {
                 assert!(files.iter().any(|(path, _)| *path == expected));
             }
+            let readme = files
+                .iter()
+                .find(|(path, _)| *path == "LEGGIMI.md")
+                .unwrap();
+            assert!(readme.1.contains("demo-1234abcd"));
         }
     }
 

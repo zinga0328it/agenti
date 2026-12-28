@@ -279,6 +279,9 @@ fn tool_definitions() -> Vec<Value> {
             "name": { "type": "string", "minLength": 1, "maxLength": 128 },
             "template": { "type": "string", "enum": ["empty", "cargo", "lean", "python"] }
         }), &["name", "template"]),
+        write_tool("ale_dev_prepare_agent", "Prepare project agent", "Create missing AGENTE.md and LEGGIMI.md files in an existing Einstein project without overwriting existing instructions. Does not launch an agent or change permissions.", json!({
+            "project_id": { "type": "string", "minLength": 1, "maxLength": 1024 }
+        }), &["project_id"]),
         tool("ale_dev_list_projects", "List local projects", "List project folders directly under Einstein; nested projects can be addressed by relative path.", json!({}), &[]),
         tool("ale_dev_create_directory", "Create project folder", "Create a relative directory inside any Einstein project; use project_id='.' for Einstein root. Traversal and symlinks are rejected.", json!({
             "project_id": { "type": "string", "minLength": 1, "maxLength": 1024 },
@@ -350,6 +353,23 @@ fn tool(name: &str, title: &str, description: &str, properties: Value, required:
             "additionalProperties": false
         }
     })
+}
+
+fn write_tool(
+    name: &str,
+    title: &str,
+    description: &str,
+    properties: Value,
+    required: &[&str],
+) -> Value {
+    let mut definition = tool(name, title, description, properties, required);
+    definition["annotations"] = json!({
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+    });
+    definition
 }
 
 pub async fn bootstrap_aaa_dispatch_registry(db: &Database) -> Result<(), String> {
@@ -1462,6 +1482,12 @@ async fn call_tool(
                 )
                 .await
         }
+        "ale_dev_prepare_agent" => {
+            only_keys(args, &["project_id"])?;
+            crate::ale_dev::AleDev::new(db.clone())
+                .prepare_agent(required_string(args, "project_id")?)
+                .await
+        }
         "ale_dev_list_projects" => {
             only_keys(args, &[])?;
             crate::ale_dev::AleDev::new(db.clone())
@@ -1787,7 +1813,7 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 45);
+        assert_eq!(names.len(), 46);
         assert!(names.contains(&"swarm_node_status"));
         assert!(names.contains(&"swarm_list_specialists"));
         assert!(names.contains(&"swarm_run_readonly_check"));
@@ -1811,6 +1837,7 @@ mod tests {
         assert!(names.contains(&"swarm_dispatch_ragno_lab"));
         assert!(names.contains(&"swarm_dispatch_ragno_simulation"));
         assert!(names.contains(&"ale_dev_write_file"));
+        assert!(names.contains(&"ale_dev_prepare_agent"));
         assert!(names.contains(&"ale_dev_start_task"));
         assert!(names.contains(&"ale_dev_delegate"));
         let delegate = listed["result"]["tools"]
