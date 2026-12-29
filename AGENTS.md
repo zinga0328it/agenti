@@ -157,6 +157,115 @@ La card ChatGPT del punto 2 è obbligatoria: una richiesta `pending` restituita 
 Vincoli invariati: nessuna esecuzione automatica, nessuna approvazione implicita, nessun invio di file privati a GitHub/Copilot, backup prima delle modifiche e rollback disponibile per ogni cambiamento live.
 
 
+## 5.3. Mappa operativa ALE-SWARM, ZINGA e nodi
+
+Questa mappa evita di cercare manualmente i componenti a ogni incarico. I
+percorsi possono variare tra build o release, ma ogni variazione deve essere
+documentata e verificata.
+
+### PC ALE
+
+Componenti ALE-SWARM attivi:
+
+- tunnel di coordinamento:
+  `/home/ale/tunnel-client/tunnel-client --profile ale-swarm`;
+- tunnel ALE-APPROVAL:
+  `/home/ale/tunnel-client/tunnel-client --profile ale-approval`;
+- proxy di sessione MCP:
+  `/home/ale/.local/libexec/ale-swarm/lab-v1/swarm-session-proxy`;
+- server MCP dello sciame:
+  `/home/ale/.local/libexec/ale-swarm/lab-v1/swarm`;
+- server MCP di approvazione:
+  `/usr/local/libexec/ale-swarm/approval-mcp-server`;
+- database ALE-SWARM:
+  `/home/ale/.local/state/ale-swarm/aaa-swarm.sqlite`;
+- database laboratorio:
+  `/home/ale/.local/state/ale-swarm/swarm-lab.db`;
+- configurazione profilo:
+  `/home/ale/.config/ale-swarm/lab-v1/scope.json`;
+- configurazione tunnel:
+  `/home/ale/.config/tunnel-client/ale-swarm.yaml`;
+- ambiente tunnel:
+  `/home/ale/.config/tunnel-client/ale-swarm.env`;
+- chiavi SSH dedicate:
+  `/home/ale/.ssh/id_ed25519_swarm_ragno`,
+  `/home/ale/.ssh/id_ed25519_swarm_aaa`,
+  `/home/ale/.ssh/id_ed25519_swarm_zinga` e
+  `/home/ale/.ssh/id_ed25519_swarm_lab`;
+- configurazioni nodi:
+  `/home/ale/.config/ale-swarm/*/ragno.json` e
+  `/home/ale/.config/ale-swarm/*/known_hosts`.
+
+Il servizio `mcp-ale.service` è distinto da ALE-SWARM: espone soltanto
+osservabilità read-only del PC ALE, Ollama e GPU.
+
+### PC ZINGA
+
+Relay gestionale FTTH, distinto da ALE-SWARM:
+
+- sorgente/app:
+  `/home/zinga/3pc/relay_zinga.py`;
+- unit:
+  `/etc/systemd/system/relay-zinga.service`;
+- processo:
+  `uvicorn relay_zinga:app`;
+- indirizzo/porta osservati:
+  `[200:ed19:e37f:e950:589b:3b1f:8e9:cead]:6032`.
+
+Il relay gestionale non deve essere dichiarato automaticamente come relay
+ALE-SWARM senza una verifica esplicita dell'API e del percorso usato.
+
+### ZINGA Identity Broker
+
+Il broker di identità e autorizzazione è un componente separato dal relay
+gestionale:
+
+- progetto:
+  `/home/zinga/github-agenti/core/identity-broker`;
+- sorgente principale:
+  `src/lib.rs`;
+- protocollo:
+  `src/bin/zinga-identity-v1.rs`;
+- strumenti:
+  `src/bin/zinga-identity-enroll.rs` e
+  `src/bin/zinga-identity-revoke.rs`;
+- binari release:
+  `target/release/zinga-identity-v1`,
+  `target/release/zinga-identity-enroll`,
+  `target/release/zinga-identity-revoke`;
+- database/path: definito da `ZINGA_IDENTITY_BROKER_DB`;
+- modalità: broker locale di identità, challenge, credenziali temporanee,
+  permessi firmati, revoca e anti-replay; non è un server HTTP in ascolto.
+
+### Obiettivo architetturale
+
+ZINGA deve essere il broker di fiducia comune per **qualsiasi nodo, agente o
+servizio autorizzato**, non soltanto per Ragno. Deve:
+
+1. registrare o verificare la chiave pubblica del soggetto;
+2. emettere challenge e credenziali temporanee;
+3. applicare scadenza, nonce, anti-replay e revoca;
+4. ruotare le credenziali e, quando previsto dal profilo, coordinare la
+   rotazione delle chiavi;
+5. autorizzare il collegamento verso ALE, AAA, RAGNO e nuovi nodi;
+6. registrare audit sanitizzato senza pubblicare segreti.
+
+Il trasporto operativo può restare SSH su Yggdrasil, ma l'autenticazione e la
+rotazione devono essere integrabili con ZINGA. Nessun agente deve assumere che
+una chiave SSH statica sia sufficiente per collegare un nuovo nodo: deve
+consultare il broker di identità e documentare il ciclo di enrollment,
+challenge, credential, rotazione, revoca e rollback.
+
+**Stato da non confondere:**
+
+- ALE-SWARM oggi usa tunnel e SSH/Yggdrasil per i collegamenti operativi;
+- `relay_zinga.py:6032` è il relay del gestionale FTTH;
+- `zinga-identity-v1` è il broker locale di identità/autorizzazione;
+- l'integrazione completa di ALE-SWARM con il broker ZINGA per la rotazione
+  automatica delle chiavi è un obiettivo da implementare e collaudare, non va
+  dichiarata già attiva senza evidenza live.
+
+
 ## 6. Cosa NON deve mai finire nel Git
 
 Non commitare mai, in nessun ramo:
