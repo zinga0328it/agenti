@@ -376,6 +376,75 @@ collegato, dichiarare `NON INTEGRATO` e fermarsi prima di modificare il
 percorso operativo.
 
 
+## 5.5. Procedura esatta per ruotare la chiave ALE ↔ ZINGA
+
+La chiave SSH attualmente verificata per il collegamento ALE → ZINGA su
+Yggdrasil è:
+
+- chiave privata su ALE:
+  `/home/ale/.ssh/id_ed25519_ygg`;
+- chiave pubblica su ALE:
+  `/home/ale/.ssh/id_ed25519_ygg.pub`;
+- utente remoto: `zinga`;
+- indirizzo Yggdrasil ZINGA:
+  `200:ed19:e37f:e950:589b:3b1f:8e9:cead`;
+- porta SSH: `2323`;
+- fingerprint verificato:
+  `SHA256:hi38ZJTYiGl2yNPqymn9tiJrHcVhwRdUbO22PS7YUYY`.
+
+Test di accesso attuale:
+
+```bash
+ssh -o PreferredAuthentications=publickey \
+  -o PasswordAuthentication=no \
+  -i /home/ale/.ssh/id_ed25519_ygg \
+  -p 2323 zinga@200:ed19:e37f:e950:589b:3b1f:8e9:cead \
+  'printf "ZINGA-YGG-KEY-OK\\n"; hostname'
+```
+
+Questo collegamento è distinto dalla chiave
+`/home/ale/.ssh/id_ed25519_swarm_zinga`, che non è la chiave autorizzata per
+questo accesso SSH.
+
+### Ordine obbligatorio della rotazione
+
+Non revocare mai la chiave vecchia prima di aver verificato la nuova.
+
+1. Su ALE creare una nuova coppia dedicata in
+   `/home/ale/.ssh/`, con permessi privati `0600` e pubblici `0644`.
+2. Registrare la nuova identità pubblica nel broker ZINGA tramite i binari:
+   `/home/zinga/github-agenti/core/identity-broker/target/release/zinga-identity-enroll`
+   e il database indicato da `ZINGA_IDENTITY_BROKER_DB`.
+3. Aggiornare in modo atomico l'elenco SSH autorizzato dell'utente ZINGA:
+   `/home/zinga/.ssh/authorized_keys`, mantenendo temporaneamente anche la
+   chiave vecchia.
+4. Verificare l'accesso usando esplicitamente la nuova chiave, la porta
+   `2323` e l'indirizzo IPv6 Yggdrasil di ZINGA.
+5. Verificare fingerprint, audit, scadenza e permessi della nuova credential.
+6. Solo dopo il test riuscito, revocare la chiave precedente usando:
+   `/home/zinga/github-agenti/core/identity-broker/target/release/zinga-identity-revoke`
+   e rimuoverla da `/home/zinga/.ssh/authorized_keys` se non è più necessaria.
+7. Conservare backup datato di `authorized_keys`, database e configurazione;
+   predisporre rollback e ripetere il test ALE → ZINGA.
+
+Il broker di identità usa inoltre:
+
+- protocollo:
+  `/home/zinga/github-agenti/core/identity-broker/src/bin/zinga-identity-v1.rs`;
+- libreria:
+  `/home/zinga/github-agenti/core/identity-broker/src/lib.rs`;
+- enrollment:
+  `zinga-identity-enroll`;
+- revoca:
+  `zinga-identity-revoke`;
+- database: valore di `ZINGA_IDENTITY_BROKER_DB`.
+
+Copilot deve prima leggere i sorgenti e la configurazione reale per determinare
+il nome dell'identità, il percorso del database e il formato della richiesta.
+Non deve inventare argomenti, ruotare la chiave privata, mostrare segreti o
+revocare la chiave vecchia prima della prova della nuova.
+
+
 ## 6. Cosa NON deve mai finire nel Git
 
 Non commitare mai, in nessun ramo:
