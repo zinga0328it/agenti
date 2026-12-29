@@ -266,6 +266,80 @@ challenge, credential, rotazione, revoca e rollback.
   dichiarata già attiva senza evidenza live.
 
 
+## 5.4. Separazione obbligatoria: ZINGA, Yggdrasil e SSH/MCP
+
+Questi tre livelli hanno responsabilità diverse e non devono essere confusi.
+
+### ZINGA: identità, chiavi e autorizzazioni
+
+ZINGA è il broker di fiducia. Il suo compito è esclusivamente:
+
+- registrare l'identità di un nuovo PC, agente o applicazione;
+- conservare/verificare le chiavi pubbliche;
+- emettere challenge;
+- verificare le firme;
+- rilasciare credential temporanee e permessi limitati;
+- ruotare o revocare chiavi e credential;
+- applicare scadenza, nonce e anti-replay;
+- registrare audit sanitizzato.
+
+La chiave privata non deve mai essere inviata a ZINGA. ZINGA non deve essere
+usato come proxy del traffico applicativo quando il requisito è soltanto la
+gestione delle chiavi.
+
+### Yggdrasil: trasporto dei dati
+
+Yggdrasil è la rete mesh cifrata che trasporta i pacchetti tra i nodi. Il
+traffico applicativo deve viaggiare direttamente tra i peer autorizzati sulla
+mesh, secondo gli indirizzi IPv6 Yggdrasil e le regole firewall.
+
+ZINGA non trasporta automaticamente i dati applicativi e non deve essere
+confuso con il relay gestionale FTTH `relay_zinga:6032`.
+
+### SSH/MCP: collegamento operativo
+
+SSH, MCP e i relativi tunnel sono il livello operativo sopra Yggdrasil:
+
+```text
+applicazione A ↔ SSH/MCP ↔ Yggdrasil ↔ SSH/MCP ↔ applicazione B
+                    ↑
+          ZINGA autentica e autorizza
+```
+
+Per collegare una nuova applicazione:
+
+1. individuare PC, percorso del progetto, processo e porta MCP/API;
+2. generare o usare una chiave dedicata senza pubblicare la privata;
+3. registrare in ZINGA solo identità e chiave pubblica;
+4. eseguire enrollment e challenge firmata;
+5. ottenere credential/permesso temporaneo;
+6. autorizzare il peer e configurare SSH/MCP su Yggdrasil;
+7. verificare il collegamento con un test read-only;
+8. documentare scadenza, rotazione, revoca e rollback.
+
+Alla richiesta successiva il client deve ottenere una credential nuova o rinnovata,
+verificare la firma di ZINGA e sostituire quella scaduta. La rotazione non deve
+interrompere il trasporto Yggdrasil più del necessario e non deve esporre
+segreti nei log.
+
+### Regola per Copilot e per ogni agente
+
+Prima di modificare un collegamento, l'agente deve dichiarare esplicitamente:
+
+- quale componente svolge il ruolo di broker delle chiavi;
+- quale interfaccia Yggdrasil trasporta i dati;
+- quale processo SSH/MCP collega i peer;
+- dove sono i file di configurazione;
+- quale chiave/credential viene ruotata;
+- quale test read-only dimostra il percorso.
+
+Non sostituire ZINGA con OpenAI, il relay gestionale o un proxy HTTP. Non
+instradare il traffico applicativo attraverso ZINGA se la richiesta riguarda
+solo identità e rotazione delle chiavi. Se il broker di identità non è
+collegato, dichiarare `NON INTEGRATO` e fermarsi prima di modificare il
+percorso operativo.
+
+
 ## 6. Cosa NON deve mai finire nel Git
 
 Non commitare mai, in nessun ramo:
