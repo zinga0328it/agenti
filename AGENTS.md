@@ -445,6 +445,41 @@ Non deve inventare argomenti, ruotare la chiave privata, mostrare segreti o
 revocare la chiave vecchia prima della prova della nuova.
 
 
+## 5.6. Test verificato ALE → ZINGA Identity Broker
+
+Test eseguito dal PC ALE tramite SSH su Yggdrasil verso ZINGA:
+
+```bash
+ssh -o PreferredAuthentications=publickey \
+  -o PasswordAuthentication=no \
+  -i /home/ale/.ssh/id_ed25519_ygg \
+  -p 2323 zinga@200:ed19:e37f:e950:589b:3b1f:8e9:cead \
+  'cd /home/zinga/github-agenti/core/identity-broker && \
+   export PATH="$HOME/.cargo/bin:$PATH" && \
+   cargo test --release request_binding_replay_revocation_and_rotation -- --nocapture && \
+   cargo test --release simulated_ale_wire_challenge_authenticate_authorize_and_replay -- --nocapture'
+```
+
+Esito verificato:
+
+- `request_binding_replay_revocation_and_rotation`: **1 passed, 0 failed**;
+- `simulated_ale_wire_challenge_authenticate_authorize_and_replay`:
+  **1 passed, 0 failed**;
+- marker finale: `ALE-ZINGA-ROTATION-TEST-OK`;
+- collegamento ALE → ZINGA riuscito con la chiave
+  `/home/ale/.ssh/id_ed25519_ygg`;
+- porta SSH Yggdrasil: `2323`;
+- broker testato nel progetto:
+  `/home/zinga/github-agenti/core/identity-broker`.
+
+Questo test dimostra che il broker gestisce challenge, autenticazione,
+autorizzazione, nonce/anti-replay, revoca e rotazione delle credential.
+
+Non dimostra ancora la rotazione della chiave SSH reale in produzione: quella
+richiede enrollment della nuova chiave, test del nuovo accesso, backup e solo
+dopo revoca della chiave precedente.
+
+
 ## 6. Cosa NON deve mai finire nel Git
 
 Non commitare mai, in nessun ramo:
