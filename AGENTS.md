@@ -237,6 +237,42 @@ gestionale:
 - modalità: broker locale di identità, challenge, credenziali temporanee,
   permessi firmati, revoca e anti-replay; non è un server HTTP in ascolto.
 
+### Indirizzi SSH su Yggdrasil verificati
+
+Per raggiungere ZINGA da un peer Yggdrasil, l'indirizzo verificato è:
+
+```text
+ZINGA: 200:ed19:e37f:e950:589b:3b1f:8e9:cead
+SSH: 2323
+Relay gestionale FTTH: 6032
+```
+
+Esempio di collegamento SSH da ALE, usando parentesi IPv6:
+
+```bash
+ssh -p 2323 zinga@[200:ed19:e37f:e950:589b:3b1f:8e9:cead]
+```
+
+L'indirizzo Yggdrasil verificato di ALE è:
+
+```text
+200:3e75:f4a6:12ff:88db:9ec4:552:57c7
+```
+
+Gli indirizzi di RAGNO e AAA non devono essere inventati o copiati dal relay
+gestionale: vanno letti dai file di configurazione del profilo ALE-SWARM,
+per esempio:
+
+```text
+/home/ale/.config/ale-swarm/*/ragno.json
+/home/ale/.config/ale-swarm/*/known_hosts
+/home/ale/.config/ale-swarm/aaa-v1/known_hosts
+```
+
+Prima di usare SSH, l'agente deve verificare host, porta, chiave privata
+dedicata e host key. La porta 6032 non è la porta SSH: è il relay HTTP del
+gestionale FTTH.
+
 ### Obiettivo architetturale
 
 ZINGA deve essere il broker di fiducia comune per **qualsiasi nodo, agente o
